@@ -13,6 +13,7 @@ from pydantic import BaseModel
 from agentq import __version__
 from agentq.api.models import HealthResponse, ProbeRequest, ProbeResponse
 from agentq.cache.base import CacheBackend
+from agentq.cache.fragment_store import FragmentStore
 from agentq.cache.memory import MemoryCache
 from agentq.cache.schema_facts import SchemaFactsStore
 from agentq.config import Settings, get_settings
@@ -38,6 +39,7 @@ class AppState:
     adapter: DBAdapter
     schema_facts: SchemaFactsStore
     cache: CacheBackend
+    fragment_store: FragmentStore
     cost_estimator: CostEstimator
     exact_engine: ExactEngine
     planner: QueryPlanner
@@ -58,12 +60,17 @@ def build_state(settings: Settings | None = None) -> AppState:
     schema_facts = SchemaFactsStore()
     schema_facts.build_from_adapter(adapter)
     cache = MemoryCache(max_bytes=cfg.cache_max_bytes, default_ttl_s=cfg.cache_ttl_s)
+    fragment_store = FragmentStore(
+        max_rows=cfg.max_materialized_rows, ttl_s=cfg.cache_ttl_s
+    )
     cost_estimator = CostEstimator(adapter, schema_facts)
     exact_engine = ExactEngine(adapter, cost_estimator)
     approx_engine = ApproximateEngine(adapter, schema_facts, cost_estimator)
     planner = QueryPlanner(
         settings=cfg,
+        adapter=adapter,
         cache=cache,
+        fragment_store=fragment_store,
         schema_facts=schema_facts,
         cost_estimator=cost_estimator,
         exact_engine=exact_engine,
@@ -75,6 +82,7 @@ def build_state(settings: Settings | None = None) -> AppState:
         adapter=adapter,
         schema_facts=schema_facts,
         cache=cache,
+        fragment_store=fragment_store,
         cost_estimator=cost_estimator,
         exact_engine=exact_engine,
         planner=planner,
@@ -177,6 +185,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         st: AppState = application.state.agentq
         table = req.table if req else None
         removed = st.cache.invalidate(table=table)
+        removed += st.fragment_store.invalidate(table=table)
         return {"invalidated": removed, "table": table, "stats": st.cache.stats()}
 
     @application.get("/metrics")

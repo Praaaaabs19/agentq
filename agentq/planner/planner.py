@@ -3,35 +3,42 @@
 from __future__ import annotations
 
 import time
+from typing import Literal
 
 from sqlglot.errors import ParseError
 
 from agentq.api.models import Hint, ProbeRequest, ProbeResponse
 from agentq.cache.base import CacheBackend, CacheMeta
+from agentq.cache.fragment_store import FragmentStore
 from agentq.cache.schema_facts import SchemaFactsStore
 from agentq.config import Settings
-from agentq.engine.adapter import QueryResult, QueryTimeoutError
-from agentq.engine.approximate import ApproximateEngine
+from agentq.engine.adapter import DBAdapter, QueryResult, QueryTimeoutError
+from agentq.engine.approximate import ApproximateEngine, ApproxOutcome
 from agentq.engine.exact import ExactEngine
 from agentq.feedback.responder import build_error_response, build_ok_response
 from agentq.planner.cost import CostEstimator
+from agentq.planner.decompose import decompose_query
 from agentq.planner.parser import parse_and_normalize
 
 
 class QueryPlanner:
-    """Routes probes across schema facts, cache, approximate engine, exact engine, and sandbox."""
+    """Routes probes across schema facts, cache, fragments, approximate, exact, and sandbox."""
 
     def __init__(
         self,
         settings: Settings,
+        adapter: DBAdapter,
         cache: CacheBackend,
+        fragment_store: FragmentStore,
         schema_facts: SchemaFactsStore,
         cost_estimator: CostEstimator,
         exact_engine: ExactEngine,
         approx_engine: ApproximateEngine,
     ) -> None:
         self.settings = settings
+        self.adapter = adapter
         self.cache = cache
+        self.fragment_store = fragment_store
         self.schema_facts = schema_facts
         self.cost_estimator = cost_estimator
         self.exact_engine = exact_engine
@@ -73,6 +80,20 @@ class QueryPlanner:
             planner_note="Answered from in-memory schema facts (0 DB queries)",
         )
 
+    def _low_conf_hints(self, outcome: ApproxOutcome) -> list[Hint]:
+        if not outcome.approximation.low_confidence_groups:
+            return []
+        return [
+            Hint(
+                kind="low_confidence",
+                message=(
+                    "Some groups have < 30 sampled rows: "
+                    + ", ".join(outcome.approximation.low_confidence_groups[:5])
+                ),
+                suggestion="Re-run with mode='exact' if these groups are critical.",
+            )
+        ]
+
     def handle_probe(self, req: ProbeRequest) -> ProbeResponse:
         """Plan and execute a ProbeRequest."""
         t0 = time.perf_counter()
@@ -89,6 +110,8 @@ class QueryPlanner:
                 elapsed_ms=elapsed_ms,
                 db_queries=0,
             )
+
+        frags = decompose_query(parsed.normalized_sql)
 
         # 1. Full-query cache lookup (exact results can satisfy explore or exact)
         exact_key = self._full_cache_key(
@@ -127,12 +150,103 @@ class QueryPlanner:
                     planner_note=f"Full-query approximate cache hit ({parsed.query_hash})",
                 )
 
-            # Check whether query should fall back to exact
             fallback_reason = self.approx_engine.should_fallback_exact(
                 parsed, self.settings.small_table_threshold
             )
             if fallback_reason is None:
+                # 2. Join-subtree fragment match (approximate)
+                if frags.has_joins and frags.join_hash:
+                    jf = self.fragment_store.get_join_fragment(
+                        frags.join_hash, "approximate", 0.05
+                    )
+                    if jf is not None:
+                        out = self.fragment_store.execute_on_join_fragment(
+                            jf=jf,
+                            normalized_sql=parsed.normalized_sql,
+                            approx_engine=self.approx_engine,
+                            max_rows=req.options.max_rows,
+                        )
+                        assert isinstance(out, ApproxOutcome)
+                        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                        return build_ok_response(
+                            query_result=out.query_result,
+                            label="cached-approximate",
+                            route="partial-cache",
+                            db_queries=0,
+                            elapsed_ms=elapsed_ms,
+                            approximation=out.approximation,
+                            hints=self._low_conf_hints(out),
+                            planner_note=(
+                                f"Reused cached join fragment {frags.join_hash} "
+                                f"({jf.row_count:,} sampled rows)"
+                            ),
+                        )
+
+                # 3. Filter subsumption match
+                sub = self.fragment_store.try_filter_subsumption(
+                    tables=parsed.tables,
+                    normalized_sql=parsed.normalized_sql,
+                    filters=frags.filters,
+                    precision_required="approximate",
+                    max_rows=req.options.max_rows,
+                )
+                if sub is not None:
+                    qr_sub, ff = sub
+                    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                    lbl: Literal["cached-exact", "cached-approximate"] = (
+                        "cached-exact" if ff.precision == "exact" else "cached-approximate"
+                    )
+                    return build_ok_response(
+                        query_result=qr_sub,
+                        label=lbl,
+                        route="partial-cache",
+                        db_queries=0,
+                        elapsed_ms=elapsed_ms,
+                        planner_note="Reused cached result via filter subsumption",
+                    )
+
+                # 4. Run approximate (materialise join fragment if multi-table join)
                 try:
+                    if frags.has_joins and frags.join_hash:
+                        jf_new = self.fragment_store.materialize_join(
+                            adapter=self.adapter,
+                            schema_facts=self.schema_facts,
+                            frags=frags,
+                            precision="approximate",
+                            sample_rate=0.05,
+                        )
+                        if jf_new is not None:
+                            out = self.fragment_store.execute_on_join_fragment(
+                                jf=jf_new,
+                                normalized_sql=parsed.normalized_sql,
+                                approx_engine=self.approx_engine,
+                                max_rows=req.options.max_rows,
+                            )
+                            assert isinstance(out, ApproxOutcome)
+                            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                            self.cache.put(
+                                approx_key,
+                                (out.query_result, out.approximation),
+                                CacheMeta(
+                                    tables=parsed.tables,
+                                    precision="approximate",
+                                    sample_rate=out.approximation.sample_rate,
+                                    ttl_s=self.settings.cache_ttl_s,
+                                ),
+                            )
+                            return build_ok_response(
+                                query_result=out.query_result,
+                                label="approximate",
+                                route="sample",
+                                db_queries=1,
+                                elapsed_ms=elapsed_ms,
+                                approximation=out.approximation,
+                                hints=self._low_conf_hints(out),
+                                planner_note=(
+                                    f"Sampled at 5% & cached join fragment {frags.join_hash}"
+                                ),
+                            )
+
                     outcome = self.approx_engine.run(
                         parsed,
                         sample_rate=req.options.sample_rate,
@@ -150,18 +264,6 @@ class QueryPlanner:
                             ttl_s=self.settings.cache_ttl_s,
                         ),
                     )
-                    hints: list[Hint] = []
-                    if outcome.approximation.low_confidence_groups:
-                        hints.append(
-                            Hint(
-                                kind="low_confidence",
-                                message=(
-                                    "Some groups have < 30 sampled rows: "
-                                    + ", ".join(outcome.approximation.low_confidence_groups[:5])
-                                ),
-                                suggestion="Re-run with mode='exact' if these groups are critical.",
-                            )
-                        )
                     return build_ok_response(
                         query_result=outcome.query_result,
                         label="approximate",
@@ -169,7 +271,7 @@ class QueryPlanner:
                         db_queries=1,
                         elapsed_ms=elapsed_ms,
                         approximation=outcome.approximation,
-                        hints=hints,
+                        hints=self._low_conf_hints(outcome),
                         planner_note=(
                             f"Sampled at {outcome.approximation.sample_rate:.0%} "
                             f"(cached under {parsed.query_hash})"
@@ -197,9 +299,28 @@ class QueryPlanner:
                     )
             exact_note = f"Escalated to exact: {fallback_reason}"
         else:
+            # Exact mode: still check exact filter subsumption!
+            sub_ex = self.fragment_store.try_filter_subsumption(
+                tables=parsed.tables,
+                normalized_sql=parsed.normalized_sql,
+                filters=frags.filters,
+                precision_required="exact",
+                max_rows=req.options.max_rows,
+            )
+            if sub_ex is not None:
+                qr_sub, _ = sub_ex
+                elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                return build_ok_response(
+                    query_result=qr_sub,
+                    label="cached-exact",
+                    route="partial-cache",
+                    db_queries=0,
+                    elapsed_ms=elapsed_ms,
+                    planner_note="Reused cached exact result via filter subsumption",
+                )
             exact_note = f"Exact execution (cached under {parsed.query_hash})"
 
-        # 2. Exact execution
+        # 5. Exact execution
         try:
             qr = self.exact_engine.run(
                 parsed.normalized_sql,
@@ -217,6 +338,14 @@ class QueryPlanner:
                     ttl_s=self.settings.cache_ttl_s,
                 ),
             )
+            if not parsed.aggregates:
+                self.fragment_store.register_filter_fragment(
+                    tables=parsed.tables,
+                    result=qr,
+                    filters=frags.filters,
+                    precision="exact",
+                    sample_rate=1.0,
+                )
             return build_ok_response(
                 query_result=qr,
                 label="exact",
