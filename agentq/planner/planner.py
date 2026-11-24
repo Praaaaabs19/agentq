@@ -15,6 +15,12 @@ from agentq.config import Settings
 from agentq.engine.adapter import DBAdapter, QueryResult, QueryTimeoutError
 from agentq.engine.approximate import ApproximateEngine, ApproxOutcome
 from agentq.engine.exact import ExactEngine
+from agentq.feedback.hints import (
+    cost_advisory_hints,
+    suggest_for_db_error,
+    suggest_for_syntax_error,
+    try_auto_fix_identifier,
+)
 from agentq.feedback.responder import build_error_response, build_ok_response
 from agentq.planner.cost import CostEstimator
 from agentq.planner.decompose import decompose_query
@@ -166,7 +172,7 @@ class QueryPlanner:
         except ParseError as exc:
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             return build_error_response(
-                hints=[Hint(kind="syntax_error", message=str(exc))],
+                hints=suggest_for_syntax_error(exc),
                 elapsed_ms=elapsed_ms,
                 db_queries=0,
             )
@@ -351,9 +357,24 @@ class QueryPlanner:
                         db_queries=1,
                     )
                 except Exception as exc:
+                    if req.options.auto_fix:
+                        fixed = try_auto_fix_identifier(str(exc), req.sql, self.schema_facts)
+                        if fixed is not None:
+                            fixed_sql, fix_note = fixed
+                            retry_req = req.model_copy(
+                                update={
+                                    "sql": fixed_sql,
+                                    "options": req.options.model_copy(update={"auto_fix": False}),
+                                }
+                            )
+                            retry_resp = self.handle_probe(retry_req)
+                            retry_resp.hints.insert(
+                                0, Hint(kind="auto_fixed", message=fix_note, suggestion=fixed_sql)
+                            )
+                            return retry_resp
                     elapsed_ms = (time.perf_counter() - t0) * 1000.0
                     return build_error_response(
-                        hints=[Hint(kind="db_error", message=str(exc))],
+                        hints=suggest_for_db_error(str(exc), req.sql, self.schema_facts),
                         elapsed_ms=elapsed_ms,
                         db_queries=1,
                     )
@@ -406,12 +427,15 @@ class QueryPlanner:
                     precision="exact",
                     sample_rate=1.0,
                 )
+            est = self.cost_estimator.estimate(parsed.normalized_sql)
+            hints = cost_advisory_hints(est, req.mode)
             return build_ok_response(
                 query_result=qr,
                 label="exact",
                 route="exact",
                 db_queries=1,
                 elapsed_ms=elapsed_ms,
+                hints=hints,
                 planner_note=exact_note,
             )
         except QueryTimeoutError as exc:
@@ -428,9 +452,24 @@ class QueryPlanner:
                 db_queries=1,
             )
         except Exception as exc:
+            if req.options.auto_fix:
+                fixed = try_auto_fix_identifier(str(exc), req.sql, self.schema_facts)
+                if fixed is not None:
+                    fixed_sql, fix_note = fixed
+                    retry_req = req.model_copy(
+                        update={
+                            "sql": fixed_sql,
+                            "options": req.options.model_copy(update={"auto_fix": False}),
+                        }
+                    )
+                    retry_resp = self.handle_probe(retry_req)
+                    retry_resp.hints.insert(
+                        0, Hint(kind="auto_fixed", message=fix_note, suggestion=fixed_sql)
+                    )
+                    return retry_resp
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             return build_error_response(
-                hints=[Hint(kind="db_error", message=str(exc))],
+                hints=suggest_for_db_error(str(exc), req.sql, self.schema_facts),
                 elapsed_ms=elapsed_ms,
                 db_queries=1,
             )
