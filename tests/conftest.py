@@ -25,8 +25,9 @@ def sqlite_adapter(tpch_db_path: Path) -> SQLiteAdapter:
 
 
 @pytest.fixture(scope="session")
-def test_client(tpch_db_path: Path):
-    settings = Settings(db_path=tpch_db_path)
+def test_client(tpch_db_path: Path, tmp_path_factory: pytest.TempPathFactory):
+    log_file = tmp_path_factory.mktemp("logs") / "probes.jsonl"
+    settings = Settings(db_path=tpch_db_path, log_path=log_file)
     app = create_app(settings=settings)
     with TestClient(app) as client:
         yield client
