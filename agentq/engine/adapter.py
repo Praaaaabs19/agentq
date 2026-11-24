@@ -206,3 +206,92 @@ class SQLiteAdapter(DBAdapter):
 
     def close(self) -> None:
         return None
+
+
+class PostgresAdapter(DBAdapter):
+    """Optional PostgreSQL database adapter using psycopg (requires `postgres` extra)."""
+
+    def __init__(self, dsn: str) -> None:
+        try:
+            import psycopg  # type: ignore[import-not-found]
+        except ImportError as exc:
+            raise ImportError(
+                "PostgresAdapter requires the `postgres` extra: `uv sync --extra postgres`"
+            ) from exc
+        self._psycopg = psycopg
+        self.dsn = dsn
+
+    def execute(
+        self,
+        sql: str,
+        params: tuple[Any, ...] = (),
+        max_rows: int | None = None,
+        timeout_s: float | None = None,
+    ) -> QueryResult:
+        start = time.perf_counter()
+        with self._psycopg.connect(self.dsn) as conn:
+            with conn.cursor() as cur:
+                if timeout_s is not None and timeout_s > 0:
+                    cur.execute(f"SET LOCAL statement_timeout = {int(timeout_s * 1000)}")
+                cur.execute(sql, params)
+                columns = [d.name for d in (cur.description or [])]
+                if max_rows is not None and max_rows >= 0:
+                    fetched = cur.fetchmany(max_rows + 1)
+                    truncated = len(fetched) > max_rows
+                    if truncated:
+                        fetched = fetched[:max_rows]
+                else:
+                    fetched = cur.fetchall()
+                    truncated = False
+                rows = [list(r) for r in fetched]
+        elapsed_ms = (time.perf_counter() - start) * 1000.0
+        return QueryResult(
+            columns=columns,
+            rows=rows,
+            row_count=len(rows),
+            truncated=truncated,
+            elapsed_ms=round(elapsed_ms, 3),
+        )
+
+    def explain(self, sql: str) -> list[str]:
+        res = self.execute(f"EXPLAIN (FORMAT TEXT) {sql}")
+        return [str(r[0]) for r in res.rows]
+
+    def list_tables(self, include_internal: bool = False) -> list[str]:
+        res = self.execute(
+            "SELECT tablename FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename"
+        )
+        names = [str(r[0]) for r in res.rows]
+        if not include_internal:
+            names = [n for n in names if not n.startswith("agentq_")]
+        return names
+
+    def table_info(self, table: str) -> list[dict[str, Any]]:
+        res = self.execute(
+            "SELECT ordinal_position - 1, column_name, data_type, is_nullable "
+            "FROM information_schema.columns WHERE table_schema = 'public' AND table_name = %s "
+            "ORDER BY ordinal_position",
+            (table,),
+        )
+        return [
+            {
+                "cid": r[0],
+                "name": r[1],
+                "type": r[2],
+                "notnull": r[3] == "NO",
+                "default": None,
+                "pk": False,
+            }
+            for r in res.rows
+        ]
+
+    def foreign_keys(self, table: str) -> list[dict[str, Any]]:
+        return []
+
+    def row_count(self, table: str) -> int:
+        safe_table = table.replace('"', '""')
+        res = self.execute(f'SELECT COUNT(*) FROM "{safe_table}"', max_rows=1)
+        return int(res.rows[0][0]) if res.rows else 0
+
+    def close(self) -> None:
+        return None

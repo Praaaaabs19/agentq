@@ -15,9 +15,10 @@ from agentq.api.models import HealthResponse, ProbeRequest, ProbeResponse
 from agentq.cache.base import CacheBackend
 from agentq.cache.fragment_store import FragmentStore
 from agentq.cache.memory import MemoryCache
+from agentq.cache.redis_cache import RedisCache
 from agentq.cache.schema_facts import SchemaFactsStore
 from agentq.config import Settings, get_settings
-from agentq.engine.adapter import DBAdapter, SQLiteAdapter
+from agentq.engine.adapter import DBAdapter, PostgresAdapter, SQLiteAdapter
 from agentq.engine.approximate import ApproximateEngine
 from agentq.engine.exact import ExactEngine
 from agentq.metrics.recorder import MetricsRecorder, ProbeMetric
@@ -53,7 +54,20 @@ def create_adapter(settings: Settings) -> DBAdapter:
     """Instantiate configured database adapter."""
     if settings.db_backend == "sqlite":
         return SQLiteAdapter(settings.db_path, read_only=True)
+    if settings.db_backend == "postgres":
+        if not settings.postgres_dsn:
+            raise ValueError("AGENTQ_POSTGRES_DSN is required when db_backend=postgres")
+        return PostgresAdapter(settings.postgres_dsn)
     raise NotImplementedError(f"Unsupported db_backend: {settings.db_backend}")
+
+
+def create_cache(settings: Settings) -> CacheBackend:
+    """Instantiate configured cache backend."""
+    if settings.cache_backend == "redis":
+        if not settings.redis_url:
+            raise ValueError("AGENTQ_REDIS_URL is required when cache_backend=redis")
+        return RedisCache(settings.redis_url, default_ttl_s=settings.cache_ttl_s)
+    return MemoryCache(max_bytes=settings.cache_max_bytes, default_ttl_s=settings.cache_ttl_s)
 
 
 def build_state(settings: Settings | None = None) -> AppState:
@@ -62,7 +76,7 @@ def build_state(settings: Settings | None = None) -> AppState:
     adapter = create_adapter(cfg)
     schema_facts = SchemaFactsStore()
     schema_facts.build_from_adapter(adapter)
-    cache = MemoryCache(max_bytes=cfg.cache_max_bytes, default_ttl_s=cfg.cache_ttl_s)
+    cache = create_cache(cfg)
     fragment_store = FragmentStore(
         max_rows=cfg.max_materialized_rows, ttl_s=cfg.cache_ttl_s
     )
