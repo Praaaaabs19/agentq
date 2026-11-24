@@ -2,23 +2,31 @@
 
 from __future__ import annotations
 
-import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
 
 from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel
 
 from agentq import __version__
-from agentq.api.models import HealthResponse, Hint, ProbeRequest, ProbeResponse
+from agentq.api.models import HealthResponse, ProbeRequest, ProbeResponse
+from agentq.cache.base import CacheBackend
+from agentq.cache.memory import MemoryCache
 from agentq.cache.schema_facts import SchemaFactsStore
 from agentq.config import Settings, get_settings
-from agentq.engine.adapter import DBAdapter, QueryTimeoutError, SQLiteAdapter
+from agentq.engine.adapter import DBAdapter, SQLiteAdapter
 from agentq.engine.exact import ExactEngine
-from agentq.feedback.responder import build_error_response, build_ok_response
 from agentq.metrics.recorder import MetricsRecorder, ProbeMetric
 from agentq.planner.cost import CostEstimator
+from agentq.planner.planner import QueryPlanner
+
+
+class CacheInvalidateRequest(BaseModel):
+    """Optional table filter for cache invalidation."""
+
+    table: str | None = None
 
 
 @dataclass
@@ -28,8 +36,10 @@ class AppState:
     settings: Settings
     adapter: DBAdapter
     schema_facts: SchemaFactsStore
+    cache: CacheBackend
     cost_estimator: CostEstimator
     exact_engine: ExactEngine
+    planner: QueryPlanner
     metrics: MetricsRecorder
 
 
@@ -41,20 +51,30 @@ def create_adapter(settings: Settings) -> DBAdapter:
 
 
 def build_state(settings: Settings | None = None) -> AppState:
-    """Build runtime state (adapter, schema facts, engines, metrics)."""
+    """Build runtime state (adapter, schema facts, cache, planner, metrics)."""
     cfg = settings or get_settings()
     adapter = create_adapter(cfg)
     schema_facts = SchemaFactsStore()
     schema_facts.build_from_adapter(adapter)
+    cache = MemoryCache(max_bytes=cfg.cache_max_bytes, default_ttl_s=cfg.cache_ttl_s)
     cost_estimator = CostEstimator(adapter, schema_facts)
     exact_engine = ExactEngine(adapter, cost_estimator)
+    planner = QueryPlanner(
+        settings=cfg,
+        cache=cache,
+        schema_facts=schema_facts,
+        cost_estimator=cost_estimator,
+        exact_engine=exact_engine,
+    )
     metrics = MetricsRecorder(log_path=cfg.log_path)
     return AppState(
         settings=cfg,
         adapter=adapter,
         schema_facts=schema_facts,
+        cache=cache,
         cost_estimator=cost_estimator,
         exact_engine=exact_engine,
+        planner=planner,
         metrics=metrics,
     )
 
@@ -132,43 +152,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @application.post("/probe", response_model=ProbeResponse)
     def probe(req: ProbeRequest) -> ProbeResponse:
         st: AppState = application.state.agentq
-        t0 = time.perf_counter()
-        try:
-            qr = st.exact_engine.run(
-                req.sql,
-                max_rows=req.options.max_rows,
-                timeout_s=req.options.timeout_s,
-            )
-            elapsed_ms = (time.perf_counter() - t0) * 1000.0
-            resp = build_ok_response(
-                query_result=qr,
-                label="exact",
-                route="exact",
-                db_queries=1,
-                elapsed_ms=elapsed_ms,
-                planner_note="Exact execution",
-            )
-        except QueryTimeoutError as exc:
-            elapsed_ms = (time.perf_counter() - t0) * 1000.0
-            resp = build_error_response(
-                hints=[
-                    Hint(
-                        kind="timeout",
-                        message=str(exc),
-                        suggestion="Add a WHERE filter, LIMIT, or use mode='explore'.",
-                    )
-                ],
-                elapsed_ms=elapsed_ms,
-                db_queries=1,
-            )
-        except Exception as exc:
-            elapsed_ms = (time.perf_counter() - t0) * 1000.0
-            resp = build_error_response(
-                hints=[Hint(kind="db_error", message=str(exc))],
-                elapsed_ms=elapsed_ms,
-                db_queries=1,
-            )
-
+        resp = st.planner.handle_probe(req)
         st.metrics.record(
             ProbeMetric(
                 probe_id=resp.probe_id,
@@ -185,10 +169,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         return resp
 
+    @application.post("/cache/invalidate")
+    def invalidate_cache(req: CacheInvalidateRequest | None = None) -> dict[str, Any]:
+        st: AppState = application.state.agentq
+        table = req.table if req else None
+        removed = st.cache.invalidate(table=table)
+        return {"invalidated": removed, "table": table, "stats": st.cache.stats()}
+
     @application.get("/metrics")
     def get_metrics() -> dict[str, Any]:
         st: AppState = application.state.agentq
-        return st.metrics.summary()
+        return {**st.metrics.summary(), "cache": st.cache.stats()}
 
     @application.get("/metrics/{session_id}")
     def get_session_metrics(session_id: str) -> dict[str, Any]:
