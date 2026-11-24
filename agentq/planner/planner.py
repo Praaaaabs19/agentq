@@ -183,45 +183,47 @@ class QueryPlanner:
         exact_key = self._full_cache_key(
             parsed.query_hash, "exact", 1.0, req.options.max_rows
         )
-        cached_exact = self.cache.get(exact_key)
-        if cached_exact is not None:
-            elapsed_ms = (time.perf_counter() - t0) * 1000.0
-            return build_ok_response(
-                query_result=cached_exact.value,
-                label="cached-exact",
-                route="cache",
-                db_queries=0,
-                elapsed_ms=elapsed_ms,
-                planner_note=f"Full-query cache hit ({parsed.query_hash})",
-            )
+        if self.settings.enable_cache:
+            cached_exact = self.cache.get(exact_key)
+            if cached_exact is not None:
+                elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                return build_ok_response(
+                    query_result=cached_exact.value,
+                    label="cached-exact",
+                    route="cache",
+                    db_queries=0,
+                    elapsed_ms=elapsed_ms,
+                    planner_note=f"Full-query cache hit ({parsed.query_hash})",
+                )
 
-        if req.mode == "explore":
+        if req.mode == "explore" and self.settings.enable_approx:
             approx_key = self._full_cache_key(
                 parsed.query_hash,
                 "approximate",
                 req.options.sample_rate,
                 req.options.max_rows,
             )
-            cached_approx = self.cache.get(approx_key)
-            if cached_approx is not None:
-                elapsed_ms = (time.perf_counter() - t0) * 1000.0
-                qr, approx_block = cached_approx.value
-                return build_ok_response(
-                    query_result=qr,
-                    label="cached-approximate",
-                    route="cache",
-                    db_queries=0,
-                    elapsed_ms=elapsed_ms,
-                    approximation=approx_block,
-                    planner_note=f"Full-query approximate cache hit ({parsed.query_hash})",
-                )
+            if self.settings.enable_cache:
+                cached_approx = self.cache.get(approx_key)
+                if cached_approx is not None:
+                    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                    qr, approx_block = cached_approx.value
+                    return build_ok_response(
+                        query_result=qr,
+                        label="cached-approximate",
+                        route="cache",
+                        db_queries=0,
+                        elapsed_ms=elapsed_ms,
+                        approximation=approx_block,
+                        planner_note=f"Full-query approximate cache hit ({parsed.query_hash})",
+                    )
 
             fallback_reason = self.approx_engine.should_fallback_exact(
                 parsed, self.settings.small_table_threshold
             )
             if fallback_reason is None:
                 # 2. Join-subtree fragment match (approximate)
-                if frags.has_joins and frags.join_hash:
+                if self.settings.enable_fragments and frags.has_joins and frags.join_hash:
                     jf = self.fragment_store.get_join_fragment(
                         frags.join_hash, "approximate", 0.05
                     )
@@ -249,12 +251,16 @@ class QueryPlanner:
                         )
 
                 # 3. Filter subsumption match
-                sub = self.fragment_store.try_filter_subsumption(
-                    tables=parsed.tables,
-                    normalized_sql=parsed.normalized_sql,
-                    filters=frags.filters,
-                    precision_required="approximate",
-                    max_rows=req.options.max_rows,
+                sub = (
+                    self.fragment_store.try_filter_subsumption(
+                        tables=parsed.tables,
+                        normalized_sql=parsed.normalized_sql,
+                        filters=frags.filters,
+                        precision_required="approximate",
+                        max_rows=req.options.max_rows,
+                    )
+                    if self.settings.enable_fragments
+                    else None
                 )
                 if sub is not None:
                     qr_sub, ff = sub
@@ -273,7 +279,7 @@ class QueryPlanner:
 
                 # 4. Run approximate (materialise join fragment if multi-table join)
                 try:
-                    if frags.has_joins and frags.join_hash:
+                    if self.settings.enable_fragments and frags.has_joins and frags.join_hash:
                         jf_new = self.fragment_store.materialize_join(
                             adapter=self.adapter,
                             schema_facts=self.schema_facts,
@@ -373,20 +379,29 @@ class QueryPlanner:
                             )
                             return retry_resp
                     elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                    hints_err = (
+                        suggest_for_db_error(str(exc), req.sql, self.schema_facts)
+                        if self.settings.enable_hints
+                        else [Hint(kind="db_error", message=str(exc))]
+                    )
                     return build_error_response(
-                        hints=suggest_for_db_error(str(exc), req.sql, self.schema_facts),
+                        hints=hints_err,
                         elapsed_ms=elapsed_ms,
                         db_queries=1,
                     )
             exact_note = f"Escalated to exact: {fallback_reason}"
         else:
             # Exact mode: still check exact filter subsumption!
-            sub_ex = self.fragment_store.try_filter_subsumption(
-                tables=parsed.tables,
-                normalized_sql=parsed.normalized_sql,
-                filters=frags.filters,
-                precision_required="exact",
-                max_rows=req.options.max_rows,
+            sub_ex = (
+                self.fragment_store.try_filter_subsumption(
+                    tables=parsed.tables,
+                    normalized_sql=parsed.normalized_sql,
+                    filters=frags.filters,
+                    precision_required="exact",
+                    max_rows=req.options.max_rows,
+                )
+                if self.settings.enable_fragments
+                else None
             )
             if sub_ex is not None:
                 qr_sub, _ = sub_ex
@@ -428,7 +443,7 @@ class QueryPlanner:
                     sample_rate=1.0,
                 )
             est = self.cost_estimator.estimate(parsed.normalized_sql)
-            hints = cost_advisory_hints(est, req.mode)
+            hints = cost_advisory_hints(est, req.mode) if self.settings.enable_hints else []
             return build_ok_response(
                 query_result=qr,
                 label="exact",
@@ -468,8 +483,13 @@ class QueryPlanner:
                     )
                     return retry_resp
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            hints_err = (
+                suggest_for_db_error(str(exc), req.sql, self.schema_facts)
+                if self.settings.enable_hints
+                else [Hint(kind="db_error", message=str(exc))]
+            )
             return build_error_response(
-                hints=suggest_for_db_error(str(exc), req.sql, self.schema_facts),
+                hints=hints_err,
                 elapsed_ms=elapsed_ms,
                 db_queries=1,
             )

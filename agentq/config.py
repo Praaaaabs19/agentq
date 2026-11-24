@@ -37,6 +37,12 @@ class Settings(BaseSettings):
     log_path: Path = Path("eval/results/probes.jsonl")
     llm_model: str = "claude-sonnet-4-20250514"
 
+    # Ablation toggles (all enabled by default)
+    enable_cache: bool = True
+    enable_approx: bool = True
+    enable_fragments: bool = True
+    enable_hints: bool = True
+
 
 @lru_cache(maxsize=1)
 def get_settings() -> Settings:
