@@ -59,13 +59,30 @@ uv run python eval/run_eval.py --mode llm --reps 3
 uv run python eval/analyse.py
 ```
 
-## Evaluation Summary (Replay Benchmark, TPC-H SF 0.1, 12 Tasks x 3 Reps)
+## Reproducing Every Number
 
-See [`eval/results/RESULTS.md`](eval/results/RESULTS.md) and the generated charts in `eval/results/`:
-- **Time per task (mean):** `0.089s` (AgentQ) vs `0.210s` (Direct) — **2.36x faster**
-- **DB queries per task (mean):** `2.00` (AgentQ) vs `2.75` (Direct) — **27% fewer DB queries**
-- **Rows scanned per task (mean):** `101,586` (AgentQ) vs `255,611` (Direct) — **60% fewer rows scanned**
-- **Task success rate:** `100%` on both backends
+Each scale factor runs with a single command (deterministic seed `42`, `5` repetitions):
+
+```bash
+# Generate databases
+make data-small   # SF 0.1
+make data-sf1     # SF 1
+make data         # SF 5 (~5 GB)
+
+# Run evaluations (writes raw_sf*.csv + meta_sf*.json)
+make eval-sf01
+make eval-sf1
+make eval-sf5
+
+# Run Phase 12 exact-vs-sample accuracy & 4-way ablation
+uv run python eval/run_accuracy_and_ablation.py
+
+# Aggregate all scale factors, generate 5 charts & eval/results/RESULTS.md
+uv run python eval/analyse.py
+
+# Live LLM agent run (requires Ollama running locally with qwen2.5-coder:7b pulled)
+uv run python eval/run_eval.py --mode llm --reps 3 --sf 0.1 --db data/tpch_sf0_1.sqlite --out eval/results/eval_llm.jsonl
+```
 
 ## Known Limitations & Future Work
 
