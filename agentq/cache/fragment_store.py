@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
+import threading
 import time
 from dataclasses import dataclass
 from typing import Any
@@ -62,12 +63,17 @@ class FragmentStore:
         self._join_fragments: dict[str, JoinFragment] = {}
         self._filter_fragments: list[FilterFragment] = []
         self._counter = 0
+        self._lock = threading.RLock()
 
     def _next_table_name(self, prefix: str) -> str:
         self._counter += 1
         return f"frag_{prefix}_{self._counter}"
 
     def invalidate(self, table: str | None = None) -> int:
+        with self._lock:
+            return self._invalidate_unlocked(table)
+
+    def _invalidate_unlocked(self, table: str | None = None) -> int:
         removed = 0
         if table is None:
             for jf in list(self._join_fragments.values()):
@@ -123,17 +129,36 @@ class FragmentStore:
     def get_join_fragment(
         self, join_hash: str, precision: str, sample_rate: float
     ) -> JoinFragment | None:
-        key = f"{join_hash}:{precision}:{sample_rate:.4f}"
-        jf = self._join_fragments.get(key)
-        if jf is None:
-            return None
-        if (time.monotonic() - jf.created_at) > self.ttl_s:
-            self._join_fragments.pop(key, None)
-            self._conn.execute(f'DROP TABLE IF EXISTS "{jf.frag_table}"')
-            return None
-        return jf
+        with self._lock:
+            key = f"{join_hash}:{precision}:{sample_rate:.4f}"
+            jf = self._join_fragments.get(key)
+            if jf is None:
+                return None
+            if (time.monotonic() - jf.created_at) > self.ttl_s:
+                self._join_fragments.pop(key, None)
+                self._conn.execute(f'DROP TABLE IF EXISTS "{jf.frag_table}"')
+                return None
+            return jf
 
     def materialize_join(
+        self,
+        *,
+        adapter: DBAdapter,
+        schema_facts: SchemaFactsStore,
+        frags: QueryFragments,
+        precision: str,
+        sample_rate: float,
+    ) -> JoinFragment | None:
+        with self._lock:
+            return self._materialize_join_unlocked(
+                adapter=adapter,
+                schema_facts=schema_facts,
+                frags=frags,
+                precision=precision,
+                sample_rate=sample_rate,
+            )
+
+    def _materialize_join_unlocked(
         self,
         *,
         adapter: DBAdapter,
@@ -212,6 +237,22 @@ class FragmentStore:
         return tree.sql(dialect="sqlite")
 
     def execute_on_join_fragment(
+        self,
+        *,
+        jf: JoinFragment,
+        normalized_sql: str,
+        approx_engine: ApproximateEngine,
+        max_rows: int = 1000,
+    ) -> ApproxOutcome | QueryResult:
+        with self._lock:
+            return self._execute_on_join_fragment_unlocked(
+                jf=jf,
+                normalized_sql=normalized_sql,
+                approx_engine=approx_engine,
+                max_rows=max_rows,
+            )
+
+    def _execute_on_join_fragment_unlocked(
         self,
         *,
         jf: JoinFragment,
@@ -344,24 +385,43 @@ class FragmentStore:
         sample_rate: float,
     ) -> None:
         """Store a non-truncated, non-aggregated result for future filter subsumption."""
-        if result.truncated or result.row_count == 0 or result.row_count > self.max_rows:
-            return
-        frag_table = self._next_table_name("flt")
-        self._load_into_memory(frag_table, result.columns, result.rows)
-        self._filter_fragments.append(
-            FilterFragment(
-                frag_table=frag_table,
-                tables=[t.lower() for t in tables],
-                columns=[c.lower() for c in result.columns],
-                filters=filters,
-                row_count=result.row_count,
-                precision=precision,
-                sample_rate=sample_rate,
-                created_at=time.monotonic(),
+        with self._lock:
+            if result.truncated or result.row_count == 0 or result.row_count > self.max_rows:
+                return
+            frag_table = self._next_table_name("flt")
+            self._load_into_memory(frag_table, result.columns, result.rows)
+            self._filter_fragments.append(
+                FilterFragment(
+                    frag_table=frag_table,
+                    tables=[t.lower() for t in tables],
+                    columns=[c.lower() for c in result.columns],
+                    filters=filters,
+                    row_count=result.row_count,
+                    precision=precision,
+                    sample_rate=sample_rate,
+                    created_at=time.monotonic(),
+                )
             )
-        )
 
     def try_filter_subsumption(
+        self,
+        *,
+        tables: list[str],
+        normalized_sql: str,
+        filters: list[exp.Expr],
+        precision_required: str,
+        max_rows: int,
+    ) -> tuple[QueryResult, FilterFragment] | None:
+        with self._lock:
+            return self._try_filter_subsumption_unlocked(
+                tables=tables,
+                normalized_sql=normalized_sql,
+                filters=filters,
+                precision_required=precision_required,
+                max_rows=max_rows,
+            )
+
+    def _try_filter_subsumption_unlocked(
         self,
         *,
         tables: list[str],

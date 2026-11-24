@@ -80,6 +80,8 @@ class SQLiteAdapter(DBAdapter):
             uri = f"file:{self.db_path.resolve()}?mode=ro"
             conn = sqlite3.connect(uri, uri=True, check_same_thread=False)
             conn.execute("PRAGMA query_only = ON")
+            conn.execute("PRAGMA cache_size = -524288")
+            conn.execute("PRAGMA temp_store = MEMORY")
         else:
             conn = sqlite3.connect(str(self.db_path), check_same_thread=False)
         conn.row_factory = sqlite3.Row

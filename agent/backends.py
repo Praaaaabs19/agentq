@@ -44,8 +44,9 @@ class DirectBackend(QueryBackend):
     name = "direct"
     supports_schema_tool = False
 
-    def __init__(self, db_path: Path) -> None:
+    def __init__(self, db_path: Path, timeout_s: float = 30.0) -> None:
         self.db_path = Path(db_path)
+        self.timeout_s = timeout_s
         self.adapter = SQLiteAdapter(self.db_path, read_only=True)
         self._facts = SchemaFactsStore()
         self._facts.build_from_adapter(self.adapter)
@@ -119,7 +120,7 @@ class DirectBackend(QueryBackend):
 
         try:
             est = self._cost.estimate(sql)
-            res = self.adapter.execute(sql, max_rows=1000, timeout_s=30.0)
+            res = self.adapter.execute(sql, max_rows=1000, timeout_s=self.timeout_s)
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             return {
                 "status": "ok",
@@ -159,9 +160,12 @@ class AgentQBackend(QueryBackend):
     name = "agentq"
     supports_schema_tool = True
 
-    def __init__(self, base_url: str | None = None, client: Any = None) -> None:
+    def __init__(
+        self, base_url: str | None = None, client: Any = None, timeout_s: float = 30.0
+    ) -> None:
         self.base_url = base_url.rstrip("/") if base_url else None
         self._client = client
+        self.timeout_s = timeout_s
 
     def _post(self, path: str, payload: dict[str, Any]) -> dict[str, Any]:
         if self._client is not None:
@@ -191,6 +195,7 @@ class AgentQBackend(QueryBackend):
             "intent": intent,
             "mode": mode,
             "session_id": session_id,
+            "options": {"timeout_s": self.timeout_s},
         }
         if what_if_statements:
             payload["what_if"] = {"statements": what_if_statements}
