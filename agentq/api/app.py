@@ -23,6 +23,7 @@ from agentq.engine.exact import ExactEngine
 from agentq.metrics.recorder import MetricsRecorder, ProbeMetric
 from agentq.planner.cost import CostEstimator
 from agentq.planner.planner import QueryPlanner
+from agentq.sandbox.manager import SandboxManager
 
 
 class CacheInvalidateRequest(BaseModel):
@@ -42,6 +43,8 @@ class AppState:
     fragment_store: FragmentStore
     cost_estimator: CostEstimator
     exact_engine: ExactEngine
+    approx_engine: ApproximateEngine | None
+    sandbox_manager: SandboxManager
     planner: QueryPlanner
     metrics: MetricsRecorder
 
@@ -66,6 +69,7 @@ def build_state(settings: Settings | None = None) -> AppState:
     cost_estimator = CostEstimator(adapter, schema_facts)
     exact_engine = ExactEngine(adapter, cost_estimator)
     approx_engine = ApproximateEngine(adapter, schema_facts, cost_estimator)
+    sandbox_manager = SandboxManager(cfg.db_path, cost_estimator)
     planner = QueryPlanner(
         settings=cfg,
         adapter=adapter,
@@ -75,6 +79,7 @@ def build_state(settings: Settings | None = None) -> AppState:
         cost_estimator=cost_estimator,
         exact_engine=exact_engine,
         approx_engine=approx_engine,
+        sandbox_manager=sandbox_manager,
     )
     metrics = MetricsRecorder(log_path=cfg.log_path)
     return AppState(
@@ -85,6 +90,8 @@ def build_state(settings: Settings | None = None) -> AppState:
         fragment_store=fragment_store,
         cost_estimator=cost_estimator,
         exact_engine=exact_engine,
+        approx_engine=approx_engine,
+        sandbox_manager=sandbox_manager,
         planner=planner,
         metrics=metrics,
     )

@@ -19,6 +19,7 @@ from agentq.feedback.responder import build_error_response, build_ok_response
 from agentq.planner.cost import CostEstimator
 from agentq.planner.decompose import decompose_query
 from agentq.planner.parser import parse_and_normalize
+from agentq.sandbox.manager import SandboxManager, SandboxValidationError
 
 
 class QueryPlanner:
@@ -34,6 +35,7 @@ class QueryPlanner:
         cost_estimator: CostEstimator,
         exact_engine: ExactEngine,
         approx_engine: ApproximateEngine,
+        sandbox_manager: SandboxManager,
     ) -> None:
         self.settings = settings
         self.adapter = adapter
@@ -43,6 +45,7 @@ class QueryPlanner:
         self.cost_estimator = cost_estimator
         self.exact_engine = exact_engine
         self.approx_engine = approx_engine
+        self.sandbox_manager = sandbox_manager
 
     @staticmethod
     def _full_cache_key(query_hash: str, precision: str, sample_rate: float, max_rows: int) -> str:
@@ -94,12 +97,69 @@ class QueryPlanner:
             )
         ]
 
+    def _handle_what_if(self, req: ProbeRequest, t0: float) -> ProbeResponse:
+        statements = req.what_if.statements if req.what_if else []
+        try:
+            qr, db_queries = self.sandbox_manager.run_what_if(
+                sql=req.sql,
+                statements=statements,
+                max_rows=req.options.max_rows,
+                timeout_s=req.options.timeout_s,
+            )
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            return build_ok_response(
+                query_result=qr,
+                label="sandbox",
+                route="sandbox",
+                db_queries=db_queries,
+                elapsed_ms=elapsed_ms,
+                planner_note=(
+                    f"Executed in isolated sandbox ({len(statements)} what-if statement(s), "
+                    "rolled back)"
+                ),
+            )
+        except SandboxValidationError as exc:
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            return build_error_response(
+                hints=[
+                    Hint(
+                        kind="sandbox_validation",
+                        message=str(exc),
+                        suggestion=(
+                            "Only INSERT/UPDATE/DELETE statements and a SELECT query are allowed."
+                        ),
+                    )
+                ],
+                elapsed_ms=elapsed_ms,
+                db_queries=0,
+                route="sandbox",
+            )
+        except QueryTimeoutError as exc:
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            return build_error_response(
+                hints=[Hint(kind="timeout", message=str(exc))],
+                elapsed_ms=elapsed_ms,
+                db_queries=1,
+                route="sandbox",
+            )
+        except Exception as exc:
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            return build_error_response(
+                hints=[Hint(kind="db_error", message=str(exc))],
+                elapsed_ms=elapsed_ms,
+                db_queries=1,
+                route="sandbox",
+            )
+
     def handle_probe(self, req: ProbeRequest) -> ProbeResponse:
         """Plan and execute a ProbeRequest."""
         t0 = time.perf_counter()
 
         if self._is_schema_question(req):
             return self._answer_schema_question(req, t0)
+
+        if req.mode == "what-if":
+            return self._handle_what_if(req, t0)
 
         try:
             parsed = parse_and_normalize(req.sql)
