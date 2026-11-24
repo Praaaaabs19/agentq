@@ -6,10 +6,11 @@ import json
 import os
 import time
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 
 import anthropic
 import httpx
+from anthropic.types import MessageParam, ToolParam
 
 from agent.backends import QueryBackend
 
@@ -148,8 +149,8 @@ def _run_anthropic_loop(
     client: Any,
 ) -> AgentRunResult:
     llm = client or anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY"))
-    tools = _build_tools(backend)
-    messages: list[dict[str, Any]] = [{"role": "user", "content": question}]
+    tools = cast(list[ToolParam], _build_tools(backend))
+    messages: list[MessageParam] = [{"role": "user", "content": question}]
     t0 = time.perf_counter()
     db_queries = 0
     rows_scanned = 0
@@ -167,7 +168,6 @@ def _run_anthropic_loop(
         resp = llm.messages.create(
             model=model_name,
             max_tokens=1024,
-            temperature=0,
             system=SYSTEM_PROMPT,
             tools=tools,
             messages=messages,
@@ -179,7 +179,9 @@ def _run_anthropic_loop(
 
         assistant_blocks = resp.content
         messages.append({"role": "assistant", "content": assistant_blocks})
-        tool_uses = [b for b in assistant_blocks if getattr(b, "type", None) == "tool_use"]
+        tool_uses: list[Any] = [
+            b for b in assistant_blocks if getattr(b, "type", None) == "tool_use"
+        ]
         if not tool_uses:
             text_parts = [
                 getattr(b, "text", "")
@@ -277,7 +279,9 @@ def _run_anthropic_loop(
                     "content": json.dumps(out)[:8000],
                 }
             )
-        messages.append({"role": "user", "content": tool_results})
+        messages.append(
+            cast(MessageParam, {"role": "user", "content": tool_results})
+        )
 
     return AgentRunResult(
         task_id=task_id,
