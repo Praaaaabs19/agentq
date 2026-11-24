@@ -11,6 +11,7 @@ from agentq.cache.base import CacheBackend, CacheMeta
 from agentq.cache.schema_facts import SchemaFactsStore
 from agentq.config import Settings
 from agentq.engine.adapter import QueryResult, QueryTimeoutError
+from agentq.engine.approximate import ApproximateEngine
 from agentq.engine.exact import ExactEngine
 from agentq.feedback.responder import build_error_response, build_ok_response
 from agentq.planner.cost import CostEstimator
@@ -27,21 +28,21 @@ class QueryPlanner:
         schema_facts: SchemaFactsStore,
         cost_estimator: CostEstimator,
         exact_engine: ExactEngine,
+        approx_engine: ApproximateEngine,
     ) -> None:
         self.settings = settings
         self.cache = cache
         self.schema_facts = schema_facts
         self.cost_estimator = cost_estimator
         self.exact_engine = exact_engine
+        self.approx_engine = approx_engine
 
     @staticmethod
     def _full_cache_key(query_hash: str, precision: str, sample_rate: float, max_rows: int) -> str:
         return f"full:{query_hash}:{precision}:{sample_rate:.4f}:{max_rows}"
 
     def _is_schema_question(self, req: ProbeRequest) -> bool:
-        if not req.sql.strip() and req.intent.strip():
-            return True
-        return False
+        return not req.sql.strip() and bool(req.intent.strip())
 
     def _answer_schema_question(self, req: ProbeRequest, t0: float) -> ProbeResponse:
         matches = self.schema_facts.search(req.intent)
@@ -126,7 +127,79 @@ class QueryPlanner:
                     planner_note=f"Full-query approximate cache hit ({parsed.query_hash})",
                 )
 
-        # 2. Execute via exact engine (Phase 3; later phases add sample/fragment/sandbox)
+            # Check whether query should fall back to exact
+            fallback_reason = self.approx_engine.should_fallback_exact(
+                parsed, self.settings.small_table_threshold
+            )
+            if fallback_reason is None:
+                try:
+                    outcome = self.approx_engine.run(
+                        parsed,
+                        sample_rate=req.options.sample_rate,
+                        max_rows=req.options.max_rows,
+                        timeout_s=req.options.timeout_s,
+                    )
+                    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                    self.cache.put(
+                        approx_key,
+                        (outcome.query_result, outcome.approximation),
+                        CacheMeta(
+                            tables=parsed.tables,
+                            precision="approximate",
+                            sample_rate=outcome.approximation.sample_rate,
+                            ttl_s=self.settings.cache_ttl_s,
+                        ),
+                    )
+                    hints: list[Hint] = []
+                    if outcome.approximation.low_confidence_groups:
+                        hints.append(
+                            Hint(
+                                kind="low_confidence",
+                                message=(
+                                    "Some groups have < 30 sampled rows: "
+                                    + ", ".join(outcome.approximation.low_confidence_groups[:5])
+                                ),
+                                suggestion="Re-run with mode='exact' if these groups are critical.",
+                            )
+                        )
+                    return build_ok_response(
+                        query_result=outcome.query_result,
+                        label="approximate",
+                        route="sample",
+                        db_queries=1,
+                        elapsed_ms=elapsed_ms,
+                        approximation=outcome.approximation,
+                        hints=hints,
+                        planner_note=(
+                            f"Sampled at {outcome.approximation.sample_rate:.0%} "
+                            f"(cached under {parsed.query_hash})"
+                        ),
+                    )
+                except QueryTimeoutError as exc:
+                    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                    return build_error_response(
+                        hints=[
+                            Hint(
+                                kind="timeout",
+                                message=str(exc),
+                                suggestion="Add a WHERE filter or LIMIT.",
+                            )
+                        ],
+                        elapsed_ms=elapsed_ms,
+                        db_queries=1,
+                    )
+                except Exception as exc:
+                    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                    return build_error_response(
+                        hints=[Hint(kind="db_error", message=str(exc))],
+                        elapsed_ms=elapsed_ms,
+                        db_queries=1,
+                    )
+            exact_note = f"Escalated to exact: {fallback_reason}"
+        else:
+            exact_note = f"Exact execution (cached under {parsed.query_hash})"
+
+        # 2. Exact execution
         try:
             qr = self.exact_engine.run(
                 parsed.normalized_sql,
@@ -150,7 +223,7 @@ class QueryPlanner:
                 route="exact",
                 db_queries=1,
                 elapsed_ms=elapsed_ms,
-                planner_note=f"Exact execution (cached under {parsed.query_hash})",
+                planner_note=exact_note,
             )
         except QueryTimeoutError as exc:
             elapsed_ms = (time.perf_counter() - t0) * 1000.0

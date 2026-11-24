@@ -17,6 +17,7 @@ from agentq.cache.memory import MemoryCache
 from agentq.cache.schema_facts import SchemaFactsStore
 from agentq.config import Settings, get_settings
 from agentq.engine.adapter import DBAdapter, SQLiteAdapter
+from agentq.engine.approximate import ApproximateEngine
 from agentq.engine.exact import ExactEngine
 from agentq.metrics.recorder import MetricsRecorder, ProbeMetric
 from agentq.planner.cost import CostEstimator
@@ -59,12 +60,14 @@ def build_state(settings: Settings | None = None) -> AppState:
     cache = MemoryCache(max_bytes=cfg.cache_max_bytes, default_ttl_s=cfg.cache_ttl_s)
     cost_estimator = CostEstimator(adapter, schema_facts)
     exact_engine = ExactEngine(adapter, cost_estimator)
+    approx_engine = ApproximateEngine(adapter, schema_facts, cost_estimator)
     planner = QueryPlanner(
         settings=cfg,
         cache=cache,
         schema_facts=schema_facts,
         cost_estimator=cost_estimator,
         exact_engine=exact_engine,
+        approx_engine=approx_engine,
     )
     metrics = MetricsRecorder(log_path=cfg.log_path)
     return AppState(
