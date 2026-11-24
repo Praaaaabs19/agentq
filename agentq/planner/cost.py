@@ -29,7 +29,9 @@ class CostEstimator:
         self.adapter = adapter
         self.schema_facts = schema_facts
 
-    def estimate(self, sql: str) -> CostEstimate:
+    def estimate(
+        self, sql: str, alias_map: dict[str, str] | None = None
+    ) -> CostEstimate:
         """Estimate rows scanned for a SQL query."""
         try:
             plan_lines = self.adapter.explain(sql)
@@ -44,11 +46,13 @@ class CostEstimator:
         estimated_rows = 0
         tables_touched: list[str] = []
         uses_full_scan = False
+        amap = {k.lower(): v.lower() for k, v in (alias_map or {}).items()}
 
         for line in plan_lines:
             scan_match = _SCAN_RE.search(line)
             if scan_match:
-                tbl = scan_match.group(1)
+                raw_tbl = scan_match.group(1)
+                tbl = amap.get(raw_tbl.lower(), raw_tbl)
                 if tbl not in tables_touched:
                     tables_touched.append(tbl)
                 uses_full_scan = True
@@ -57,7 +61,8 @@ class CostEstimator:
 
             search_match = _SEARCH_RE.search(line)
             if search_match:
-                tbl = search_match.group(1)
+                raw_tbl = search_match.group(1)
+                tbl = amap.get(raw_tbl.lower(), raw_tbl)
                 if tbl not in tables_touched:
                     tables_touched.append(tbl)
                 rows = self._table_rows(tbl)

@@ -1,0 +1,219 @@
+"""Evaluation harness: baseline (DirectBackend) vs AgentQBackend race (LLM or replay)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+import yaml
+from fastapi.testclient import TestClient
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from agent.backends import AgentQBackend, DirectBackend, QueryBackend  # noqa: E402
+from agent.llm_agent import run_llm_task  # noqa: E402
+from agentq.api.app import create_app  # noqa: E402
+from agentq.config import Settings  # noqa: E402
+from agentq.engine.adapter import SQLiteAdapter  # noqa: E402
+
+
+def _rows_match(
+    actual: list[list[Any]], expected: list[list[Any]], comparison: str
+) -> bool:
+    if len(actual) != len(expected):
+        return False
+    tol = 0.0
+    if comparison.startswith("numeric_tol:"):
+        tol = float(comparison.split(":", 1)[1])
+
+    for r_act, r_exp in zip(actual, expected, strict=True):
+        if len(r_act) != len(r_exp):
+            return False
+        for v_a, v_e in zip(r_act, r_exp, strict=True):
+            if isinstance(v_e, (int, float)) and isinstance(v_a, (int, float)):
+                denom = abs(v_e) if abs(v_e) > 1e-9 else 1.0
+                if abs(float(v_a) - float(v_e)) / denom > max(tol, 1e-6):
+                    return False
+            elif str(v_a) != str(v_e):
+                return False
+    return True
+
+
+def _compute_approx_errors(
+    approx_probes: list[tuple[str, list[list[Any]]]],
+    adapter: SQLiteAdapter,
+) -> list[float]:
+    """Compute % error of each sampled probe against its offline exact counterpart."""
+    errors: list[float] = []
+    for sql, approx_rows in approx_probes:
+        if not sql.strip() or not approx_rows:
+            continue
+        try:
+            exact_res = adapter.execute(sql, max_rows=1000, timeout_s=30.0)
+        except Exception:
+            continue
+        exact_map = {str(r[0]): r for r in exact_res.rows if r}
+        for r_a in approx_rows:
+            if not r_a:
+                continue
+            key = str(r_a[0])
+            r_e = exact_map.get(key)
+            if r_e is None:
+                continue
+            for va, ve in zip(r_a[1:], r_e[1:], strict=False):
+                if isinstance(va, (int, float)) and isinstance(ve, (int, float)) and abs(ve) > 1e-9:
+                    errors.append(abs(float(va) - float(ve)) / abs(float(ve)) * 100.0)
+    return errors
+
+
+def _run_replay_task(
+    task: dict[str, Any],
+    backend: QueryBackend,
+    gt_rows: list[list[Any]],
+    adapter: SQLiteAdapter,
+) -> dict[str, Any]:
+    t0 = time.perf_counter()
+    db_queries = 0
+    rows_scanned = 0
+    routes: list[str] = []
+    approx_probes: list[tuple[str, list[list[Any]]]] = []
+    last_rows: list[list[Any]] = []
+    trace = task.get("replay_trace", [])
+
+    for step in trace:
+        sql = step.get("sql", "")
+        mode = step.get("mode", "explore")
+        intent = step.get("intent", "")
+        what_if = step.get("what_if_statements")
+        out = backend.run_sql(
+            sql,
+            mode=mode,
+            intent=intent,
+            what_if_statements=what_if,
+            session_id=f"replay-{backend.name}-{task['id']}",
+        )
+        cost = out.get("cost", {})
+        db_queries += int(cost.get("db_queries", 0))
+        rows_scanned += int(cost.get("actual_rows_scanned", 0))
+        route = str(out.get("route", "unknown"))
+        routes.append(route)
+        if out.get("status") == "ok":
+            last_rows = out.get("result", {}).get("rows", [])
+            if out.get("label") in ("approximate", "cached-approximate") and sql.strip():
+                approx_probes.append((sql, last_rows))
+
+    elapsed_s = time.perf_counter() - t0
+    success = _rows_match(last_rows, gt_rows, task.get("comparison", "exact"))
+    approx_errors = (
+        _compute_approx_errors(approx_probes, adapter) if backend.name == "agentq" else []
+    )
+    return {
+        "task_id": task["id"],
+        "backend": backend.name,
+        "elapsed_s": round(elapsed_s, 4),
+        "db_queries": db_queries,
+        "rows_scanned": rows_scanned,
+        "steps": len(trace),
+        "tokens_used": 0,
+        "success": success,
+        "routes": routes,
+        "approx_errors_pct": approx_errors,
+    }
+
+
+def run_evaluation(
+    *,
+    db_path: Path,
+    tasks_path: Path,
+    out_path: Path,
+    mode: str = "replay",
+    reps: int = 3,
+) -> list[dict[str, Any]]:
+    """Run all tasks `reps` times on DirectBackend and AgentQBackend, saving JSONL."""
+    with tasks_path.open("r", encoding="utf-8") as fh:
+        tasks = yaml.safe_load(fh)["tasks"]
+
+    adapter = SQLiteAdapter(db_path, read_only=True)
+    gt_cache: dict[str, list[list[Any]]] = {}
+    for t in tasks:
+        gt_cache[t["id"]] = adapter.execute(t["ground_truth_sql"], max_rows=1000).rows
+
+    direct_backend = DirectBackend(db_path)
+    settings = Settings(db_path=db_path, log_path=out_path.parent / "probes_eval.jsonl")
+    app = create_app(settings=settings)
+
+    records: list[dict[str, Any]] = []
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    if out_path.exists():
+        out_path.unlink()
+
+    with TestClient(app) as client:
+        agentq_backend = AgentQBackend(client=client)
+
+        for rep in range(1, reps + 1):
+            for backend in (direct_backend, agentq_backend):
+                for t in tasks:
+                    if backend.name == "agentq":
+                        client.post("/cache/invalidate", json={})
+
+                    if mode == "llm":
+                        res = run_llm_task(
+                            task_id=t["id"],
+                            question=t["question"],
+                            backend=backend,
+                        )
+                        rec = {
+                            "rep": rep,
+                            "task_id": t["id"],
+                            "backend": backend.name,
+                            "elapsed_s": res.elapsed_s,
+                            "db_queries": res.db_queries,
+                            "rows_scanned": res.rows_scanned,
+                            "steps": res.steps,
+                            "tokens_used": res.tokens_used,
+                            "success": _rows_match(
+                                res.final_rows, gt_cache[t["id"]], t.get("comparison", "exact")
+                            ),
+                            "routes": res.routes,
+                            "approx_errors_pct": [],
+                        }
+                    else:
+                        rec = _run_replay_task(t, backend, gt_cache[t["id"]], adapter)
+                        rec["rep"] = rep
+
+                    records.append(rec)
+                    with out_path.open("a", encoding="utf-8") as fh:
+                        fh.write(json.dumps(rec) + "\n")
+
+    print(f"[run_eval] Completed {len(records)} runs ({mode} mode) -> {out_path}")
+    return records
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Run AgentQ vs Direct evaluation.")
+    parser.add_argument(
+        "--db",
+        type=Path,
+        default=Path(os.environ.get("AGENTQ_DB_PATH", "data/tpch_sf0_1.sqlite")),
+    )
+    parser.add_argument("--tasks", type=Path, default=Path("agent/tasks.yaml"))
+    parser.add_argument("--out", type=Path, default=Path("eval/results/eval_results.jsonl"))
+    parser.add_argument("--mode", choices=["replay", "llm"], default="replay")
+    parser.add_argument("--reps", type=int, default=3)
+    args = parser.parse_args()
+    run_evaluation(
+        db_path=args.db,
+        tasks_path=args.tasks,
+        out_path=args.out,
+        mode=args.mode,
+        reps=args.reps,
+    )
+
+
+if __name__ == "__main__":
+    main()

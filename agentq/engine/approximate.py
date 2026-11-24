@@ -102,23 +102,22 @@ class ApproximateEngine:
 
         return None
 
-    def _rewrite_to_sample_tables(self, sql: str) -> tuple[str, list[str]]:
+    def _rewrite_to_sample_tables(self, sql: str) -> tuple[str, dict[str, str]]:
         """Replace fact tables with their agentq_*_s05 sample tables while preserving aliases."""
         tree = sqlglot.parse_one(sql, read="sqlite")
-        sampled_tables: list[str] = []
+        alias_map: dict[str, str] = {}
 
         for tbl_node in tree.find_all(exp.Table):
             name = tbl_node.name.lower()
             fact = self.schema_facts.get_table(name)
             if fact is not None and fact.sample_table is not None:
-                # Preserve original table name as alias if no explicit alias exists
+                alias = tbl_node.alias or name
+                alias_map[alias.lower()] = fact.sample_table
                 if not tbl_node.args.get("alias"):
                     tbl_node.set("alias", exp.TableAlias(this=exp.to_identifier(name)))
                 tbl_node.set("this", exp.to_identifier(fact.sample_table))
-                if fact.sample_table not in sampled_tables:
-                    sampled_tables.append(fact.sample_table)
 
-        return tree.sql(dialect="sqlite"), sampled_tables
+        return tree.sql(dialect="sqlite"), alias_map
 
     def _inject_ci_helpers(
         self, sql: str
@@ -202,10 +201,10 @@ class ApproximateEngine:
         """Execute query on sample tables, scale COUNT/SUM, and compute 95% CIs."""
         # Pre-materialised sample tables are 5%; use 0.05 as effective sample rate
         effective_rate = 0.05 if abs(sample_rate - 0.05) < 0.02 else 0.05
-        rewritten_sql, _ = self._rewrite_to_sample_tables(parsed.normalized_sql)
+        rewritten_sql, alias_map = self._rewrite_to_sample_tables(parsed.normalized_sql)
         helper_sql, agg_specs, orig_col_count = self._inject_ci_helpers(rewritten_sql)
 
-        est = self.cost_estimator.estimate(rewritten_sql)
+        est = self.cost_estimator.estimate(rewritten_sql, alias_map=alias_map)
         raw_res = self.adapter.execute(helper_sql, max_rows=max_rows, timeout_s=timeout_s)
 
         if not agg_specs:
