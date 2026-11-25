@@ -1,10 +1,10 @@
 {
   "n_comparisons": 75,
-  "mean_rel_error_pct": 19.271,
-  "median_rel_error_pct": 2.98,
-  "p95_rel_error_pct": 94.818,
-  "ci_95_coverage": 0.88,
+  "mean_rel_error_pct": 3.273,
+  "median_rel_error_pct": 1.96,
+  "p95_rel_error_pct": 10.484,
+  "ci_95_coverage": 0.9467,
   "total_groups": 63,
-  "low_conf_groups_flagged": 6,
-  "low_conf_group_rate": 0.0952
+  "low_conf_groups_flagged": 5,
+  "low_conf_group_rate": 0.0794
 }

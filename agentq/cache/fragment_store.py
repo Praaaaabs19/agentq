@@ -187,10 +187,19 @@ class FragmentStore:
 
         join_sql = frags.join_sql
         if precision == "approximate":
-            # Rewrite fact tables in join_sql to sample tables
+            # Rewrite only one independent sample root (lineitem/orders) to avoid 0.05*0.05
             dummy_select = sqlglot.parse_one(f"SELECT * {join_sql}", read="sqlite")
+            t_names = {t.name.lower() for t in dummy_select.find_all(exp.Table) if t.name}
+            if t_names & {"lineitem", "orders"}:
+                allowed = {"lineitem", "orders"}
+            elif "customer" in t_names:
+                allowed = {"customer"}
+            else:
+                allowed = {"partsupp"}
             for tbl_node in dummy_select.find_all(exp.Table):
                 name = tbl_node.name.lower()
+                if name not in allowed:
+                    continue
                 fact = schema_facts.get_table(name)
                 if fact is not None and fact.sample_table is not None:
                     if not tbl_node.args.get("alias"):

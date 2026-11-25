@@ -24,35 +24,54 @@ class ApproxOutcome:
     approximation: ApproximationBlock
 
 
+def _t_critical_95(n: int) -> float:
+    """Two-sided 95% critical value (Student's t for n < 30, z=1.96 for n >= 30)."""
+    if n >= 30:
+        return 1.96
+    # Exact two-sided 95% t-table for df = 1..28
+    t_table = {
+        1: 12.706, 2: 4.303, 3: 3.182, 4: 2.776, 5: 2.571,
+        6: 2.447, 7: 2.365, 8: 2.306, 9: 2.262, 10: 2.228,
+        11: 2.201, 12: 2.179, 13: 2.160, 14: 2.145, 15: 2.131,
+        16: 2.120, 17: 2.110, 18: 2.101, 19: 2.093, 20: 2.086,
+        21: 2.080, 22: 2.074, 23: 2.069, 24: 2.064, 25: 2.060,
+        26: 2.056, 27: 2.052, 28: 2.048,
+    }
+    return t_table.get(max(1, n - 1), 2.045)
+
+
 def compute_count_ci95(sampled_count: float, sample_rate: float) -> tuple[float, float, float]:
     """Return (scaled_estimate, ci_low, ci_high) for COUNT at sample_rate."""
     est = sampled_count / sample_rate
     var = sampled_count * (1.0 - sample_rate) / (sample_rate**2)
-    margin = 1.96 * math.sqrt(max(0.0, var))
+    z = _t_critical_95(int(sampled_count))
+    margin = z * math.sqrt(max(0.0, var))
     return est, max(0.0, est - margin), est + margin
 
 
 def compute_sum_ci95(
-    sum_x: float, sum_x2: float, sample_rate: float
+    sum_x: float, sum_x2: float, sample_rate: float, n: int = 30
 ) -> tuple[float, float, float]:
     """Return (scaled_estimate, ci_low, ci_high) for SUM(x) using Horvitz-Thompson variance."""
     est = sum_x / sample_rate
     var = ((1.0 - sample_rate) / (sample_rate**2)) * max(0.0, sum_x2)
-    margin = 1.96 * math.sqrt(max(0.0, var))
+    z = _t_critical_95(n)
+    margin = z * math.sqrt(max(0.0, var))
     return est, est - margin, est + margin
 
 
 def compute_avg_ci95(
     sum_x: float, sum_x2: float, n: int
 ) -> tuple[float, float, float]:
-    """Return (estimate, ci_low, ci_high) for AVG(x) using CLT."""
+    """Return (estimate, ci_low, ci_high) for AVG(x) using CLT / Student's t."""
     if n <= 0:
         return 0.0, 0.0, 0.0
     mean = sum_x / n
     if n == 1:
         return mean, mean, mean
     s2 = max(0.0, (sum_x2 - (sum_x**2) / n) / (n - 1))
-    margin = 1.96 * math.sqrt(s2 / n)
+    z = _t_critical_95(n)
+    margin = z * math.sqrt(s2 / n)
     return mean, mean - margin, mean + margin
 
 
@@ -103,12 +122,23 @@ class ApproximateEngine:
         return None
 
     def _rewrite_to_sample_tables(self, sql: str) -> tuple[str, dict[str, str]]:
-        """Replace fact tables with their agentq_*_s05 sample tables while preserving aliases."""
+        """Replace at most one independent sample key per join graph to avoid 0.05*0.05."""
         tree = sqlglot.parse_one(sql, read="sqlite")
         alias_map: dict[str, str] = {}
+        table_names = {t.name.lower() for t in tree.find_all(exp.Table) if t.name}
+
+        # Correlated orderkey root (lineitem/orders) takes precedence over customer/partsupp
+        if table_names & {"lineitem", "orders"}:
+            allowed_sampled = {"lineitem", "orders"}
+        elif "customer" in table_names:
+            allowed_sampled = {"customer"}
+        else:
+            allowed_sampled = {"partsupp"}
 
         for tbl_node in tree.find_all(exp.Table):
             name = tbl_node.name.lower()
+            if name not in allowed_sampled:
+                continue
             fact = self.schema_facts.get_table(name)
             if fact is not None and fact.sample_table is not None:
                 alias = tbl_node.alias or name
@@ -251,7 +281,7 @@ class ApproximateEngine:
                 elif kind == "SUM":
                     s_val = float(row[helper_col_idx[spec["sum_alias"]]] or 0.0)
                     s2_val = float(row[helper_col_idx[spec["sumsq_alias"]]] or 0.0)
-                    est_val, lo, hi = compute_sum_ci95(s_val, s2_val, effective_rate)
+                    est_val, lo, hi = compute_sum_ci95(s_val, s2_val, effective_rate, n=n_val)
                     out_row[idx] = round(est_val, 2)
                     ci_95[col].append({"low": round(lo, 2), "high": round(hi, 2)})
                 elif kind == "AVG":
