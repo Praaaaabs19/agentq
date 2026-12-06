@@ -1,0 +1,329 @@
+{
+  "sf": 0.1,
+  "engine": "duckdb",
+  "duckdb_path": "data/tpch_sf0_1.duckdb",
+  "tasks": {
+    "T01_late_deliveries_by_nation": {
+      "rows": [
+        [
+          "IRAN",
+          16789
+        ],
+        [
+          "INDONESIA",
+          16371
+        ],
+        [
+          "MOROCCO",
+          15973
+        ],
+        [
+          "ETHIOPIA",
+          15947
+        ],
+        [
+          "CANADA",
+          15705
+        ]
+      ],
+      "row_count": 5,
+      "elapsed_s": 0.0199,
+      "engine": "duckdb",
+      "used_override": true
+    },
+    "T02_revenue_by_returnflag": {
+      "rows": [
+        [
+          "A",
+          3774200.0,
+          5320753880.689995
+        ],
+        [
+          "N",
+          7775079.0,
+          10957224873.080029
+        ],
+        [
+          "R",
+          3785523.0,
+          5337950526.470001
+        ]
+      ],
+      "row_count": 3,
+      "elapsed_s": 0.002,
+      "engine": "duckdb",
+      "used_override": false
+    },
+    "T03_shipmode_avg_discount": {
+      "rows": [
+        [
+          "AIR",
+          0.050368140243902425,
+          13120
+        ],
+        [
+          "FOB",
+          0.04950666462387008,
+          13054
+        ],
+        [
+          "MAIL",
+          0.04995332731105089,
+          13284
+        ],
+        [
+          "RAIL",
+          0.04974514936864797,
+          12988
+        ],
+        [
+          "REG AIR",
+          0.04987766648826354,
+          13079
+        ],
+        [
+          "SHIP",
+          0.05017441419579885,
+          13187
+        ],
+        [
+          "TRUCK",
+          0.050359871638141755,
+          13088
+        ]
+      ],
+      "row_count": 7,
+      "elapsed_s": 0.0025,
+      "engine": "duckdb",
+      "used_override": false
+    },
+    "T04_orders_by_priority": {
+      "rows": [
+        [
+          "1-URGENT",
+          4649
+        ],
+        [
+          "2-HIGH",
+          4645
+        ],
+        [
+          "4-NOT SPECIFIED",
+          4641
+        ],
+        [
+          "5-LOW",
+          4552
+        ],
+        [
+          "3-MEDIUM",
+          4471
+        ]
+      ],
+      "row_count": 5,
+      "elapsed_s": 0.0009,
+      "engine": "duckdb",
+      "used_override": false
+    },
+    "T05_customer_segment_acctbal": {
+      "rows": [
+        [
+          "AUTOMOBILE",
+          4521.748914702959,
+          3013
+        ],
+        [
+          "BUILDING",
+          4403.510128576022,
+          3111
+        ],
+        [
+          "FURNITURE",
+          4479.677513850404,
+          2888
+        ],
+        [
+          "HOUSEHOLD",
+          4516.682409438355,
+          3009
+        ],
+        [
+          "MACHINERY",
+          4433.067603222566,
+          2979
+        ]
+      ],
+      "row_count": 5,
+      "elapsed_s": 0.0007,
+      "engine": "duckdb",
+      "used_override": false
+    },
+    "T06_region_revenue_join": {
+      "rows": [
+        [
+          "MIDDLE EAST",
+          4172220219.007292
+        ],
+        [
+          "ASIA",
+          4120876801.0599036
+        ],
+        [
+          "AFRICA",
+          4104593783.004298
+        ],
+        [
+          "EUROPE",
+          4082606839.2602997
+        ],
+        [
+          "AMERICA",
+          4054774589.0831957
+        ]
+      ],
+      "row_count": 5,
+      "elapsed_s": 0.0076,
+      "engine": "duckdb",
+      "used_override": false
+    },
+    "T07_top_suppliers_by_supplycost": {
+      "rows": [
+        [
+          "Supplier#000000541",
+          262124539.03
+        ],
+        [
+          "Supplier#000000256",
+          258503510.0199999
+        ],
+        [
+          "Supplier#000000306",
+          255611950.09
+        ],
+        [
+          "Supplier#000000548",
+          253469043.97000003
+        ],
+        [
+          "Supplier#000000689",
+          249969991.96
+        ]
+      ],
+      "row_count": 5,
+      "elapsed_s": 0.0012,
+      "engine": "duckdb",
+      "used_override": false
+    },
+    "T08_nations_filter_subsumption": {
+      "rows": [
+        [
+          4,
+          "EGYPT"
+        ],
+        [
+          6,
+          "FRANCE"
+        ],
+        [
+          7,
+          "GERMANY"
+        ],
+        [
+          10,
+          "IRAN"
+        ],
+        [
+          11,
+          "IRAQ"
+        ],
+        [
+          13,
+          "JORDAN"
+        ],
+        [
+          19,
+          "ROMANIA"
+        ],
+        [
+          20,
+          "SAUDI ARABIA"
+        ],
+        [
+          22,
+          "RUSSIA"
+        ],
+        [
+          23,
+          "UNITED KINGDOM"
+        ]
+      ],
+      "row_count": 10,
+      "elapsed_s": 0.0007,
+      "engine": "duckdb",
+      "used_override": false
+    },
+    "T09_part_brand_counts": {
+      "rows": [
+        [
+          "Brand#13",
+          831
+        ],
+        [
+          "Brand#33",
+          826
+        ],
+        [
+          "Brand#34",
+          826
+        ],
+        [
+          "Brand#42",
+          825
+        ],
+        [
+          "Brand#14",
+          822
+        ]
+      ],
+      "row_count": 5,
+      "elapsed_s": 0.0004,
+      "engine": "duckdb",
+      "used_override": false
+    },
+    "T10_whatif_nation_delete": {
+      "rows": [
+        [
+          20
+        ]
+      ],
+      "row_count": 1,
+      "elapsed_s": 0.0002,
+      "engine": "duckdb",
+      "used_override": false
+    },
+    "T11_orders_minmax_dates": {
+      "rows": [
+        [
+          "1992-01-01",
+          "1998-08-02"
+        ]
+      ],
+      "row_count": 1,
+      "elapsed_s": 0.0001,
+      "engine": "duckdb",
+      "used_override": false
+    },
+    "T12_typo_recovery_linestatus": {
+      "rows": [
+        [
+          "O",
+          90962
+        ]
+      ],
+      "row_count": 1,
+      "elapsed_s": 0.0008,
+      "engine": "duckdb",
+      "used_override": false
+    }
+  }
+}

@@ -1,0 +1,10 @@
+# DuckDB SQL overrides for tasks whose ground_truth_sql in agent/tasks.yaml uses SQLite-only functions.
+overrides:
+  T01_late_deliveries_by_nation: |
+    SELECT n.n_name, COUNT(*) AS late_cnt
+    FROM lineitem l
+    JOIN orders o ON l.l_orderkey = o.o_orderkey
+    JOIN customer c ON o.o_custkey = c.c_custkey
+    JOIN nation n ON c.c_nationkey = n.n_nationkey
+    WHERE CAST(l.l_receiptdate AS DATE) > CAST(l.l_commitdate AS DATE)
+    GROUP BY n.n_name ORDER BY late_cnt DESC LIMIT 5

@@ -1,4 +1,4 @@
-.PHONY: install data data-small data-sf1 serve test lint demo eval eval-sf01 eval-sf1 eval-sf5
+.PHONY: install data data-small data-sf1 serve test lint demo eval eval-sf01 eval-sf1 eval-sf5 duckdb-sf01 duckdb-sf1 duckdb-sf5 gt-sf01 gt-sf1 gt-sf5
 
 UV ?= uv
 SF ?= 5
@@ -42,3 +42,21 @@ eval-sf5:
 
 eval: eval-sf01
 	$(UV) run python eval/analyse.py
+
+duckdb-sf01:
+	$(UV) run python scripts/sqlite_to_duckdb.py --sqlite data/tpch_sf0_1.sqlite --out data/tpch_sf0_1.duckdb
+
+duckdb-sf1:
+	$(UV) run python scripts/sqlite_to_duckdb.py --sqlite data/tpch_sf1.sqlite --out data/tpch_sf1.duckdb
+
+duckdb-sf5:
+	$(UV) run python scripts/sqlite_to_duckdb.py --sqlite data/tpch_sf5.sqlite --out data/tpch_sf5.duckdb
+
+gt-sf01:
+	$(UV) run python eval/build_ground_truth.py --sf 0.1 --duckdb data/tpch_sf0_1.duckdb
+
+gt-sf1:
+	$(UV) run python eval/build_ground_truth.py --sf 1 --duckdb data/tpch_sf1.duckdb
+
+gt-sf5:
+	$(UV) run python eval/build_ground_truth.py --sf 5 --duckdb data/tpch_sf5.duckdb

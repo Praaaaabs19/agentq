@@ -192,6 +192,7 @@ def run_evaluation(
     seed: int = 42,
     csv_out: Path | None = None,
     timeout_s: float = 30.0,
+    gt_file: Path | None = None,
 ) -> list[dict[str, Any]]:
     """Run all tasks `reps` times on DirectBackend and AgentQBackend, saving JSONL and CSV."""
     random.seed(seed)
@@ -203,15 +204,23 @@ def run_evaluation(
 
     adapter = SQLiteAdapter(db_path, read_only=True)
     gt_cache: dict[str, list[list[Any]] | None] = {}
-    for t in tasks:
-        print(f"[gt] Computing ground truth for {t['id']}...", flush=True)
-        try:
-            gt_cache[t["id"]] = adapter.execute(
-                t["ground_truth_sql"], max_rows=1000, timeout_s=timeout_s
-            ).rows
-        except QueryTimeoutError:
-            print(f"[gt] {t['id']} timed out at {timeout_s}s", flush=True)
-            gt_cache[t["id"]] = None
+    if gt_file is not None:
+        gt_payload = json.loads(gt_file.read_text(encoding="utf-8"))
+        gt_tasks = gt_payload.get("tasks", {})
+        for t in tasks:
+            entry = gt_tasks.get(t["id"])
+            gt_cache[t["id"]] = entry["rows"] if entry is not None else None
+        print(f"[gt] Loaded ground truth from {gt_file} ({len(gt_cache)} tasks)", flush=True)
+    else:
+        for t in tasks:
+            print(f"[gt] Computing ground truth for {t['id']}...", flush=True)
+            try:
+                gt_cache[t["id"]] = adapter.execute(
+                    t["ground_truth_sql"], max_rows=1000, timeout_s=timeout_s
+                ).rows
+            except QueryTimeoutError:
+                print(f"[gt] {t['id']} timed out at {timeout_s}s", flush=True)
+                gt_cache[t["id"]] = None
 
     direct_backend = DirectBackend(db_path, timeout_s=timeout_s)
     settings = Settings(
@@ -345,6 +354,7 @@ def main() -> None:
     parser.add_argument("--mode", choices=["replay", "llm"], default="replay")
     parser.add_argument("--reps", type=int, default=5)
     parser.add_argument("--timeout-s", type=float, default=30.0)
+    parser.add_argument("--gt-file", type=Path, default=None)
     args = parser.parse_args()
     run_evaluation(
         db_path=args.db,
@@ -356,6 +366,7 @@ def main() -> None:
         seed=args.seed,
         csv_out=args.csv_out,
         timeout_s=args.timeout_s,
+        gt_file=args.gt_file,
     )
 
 

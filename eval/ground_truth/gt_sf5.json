@@ -1,0 +1,329 @@
+{
+  "sf": 5.0,
+  "engine": "duckdb",
+  "duckdb_path": "data/tpch_sf5.duckdb",
+  "tasks": {
+    "T01_late_deliveries_by_nation": {
+      "rows": [
+        [
+          "IRAQ",
+          769319
+        ],
+        [
+          "INDONESIA",
+          767601
+        ],
+        [
+          "GERMANY",
+          766599
+        ],
+        [
+          "IRAN",
+          765380
+        ],
+        [
+          "UNITED KINGDOM",
+          765233
+        ]
+      ],
+      "row_count": 5,
+      "elapsed_s": 0.3676,
+      "engine": "duckdb",
+      "used_override": true
+    },
+    "T02_revenue_by_returnflag": {
+      "rows": [
+        [
+          "A",
+          188818373.0,
+          283107483036.122
+        ],
+        [
+          "N",
+          387313976.0,
+          580772643254.8866
+        ],
+        [
+          "R",
+          188960009.0,
+          283310887148.19745
+        ]
+      ],
+      "row_count": 3,
+      "elapsed_s": 0.0409,
+      "engine": "duckdb",
+      "used_override": false
+    },
+    "T03_shipmode_avg_discount": {
+      "rows": [
+        [
+          "AIR",
+          0.049987927113030774,
+          649389
+        ],
+        [
+          "FOB",
+          0.050004205305160206,
+          649180
+        ],
+        [
+          "MAIL",
+          0.04994879822990092,
+          649001
+        ],
+        [
+          "RAIL",
+          0.04992456350752591,
+          649553
+        ],
+        [
+          "REG AIR",
+          0.050005631393022026,
+          649928
+        ],
+        [
+          "SHIP",
+          0.04995788750277953,
+          648976
+        ],
+        [
+          "TRUCK",
+          0.049990812600132634,
+          649803
+        ]
+      ],
+      "row_count": 7,
+      "elapsed_s": 0.0317,
+      "engine": "duckdb",
+      "used_override": false
+    },
+    "T04_orders_by_priority": {
+      "rows": [
+        [
+          "1-URGENT",
+          228331
+        ],
+        [
+          "5-LOW",
+          227838
+        ],
+        [
+          "2-HIGH",
+          227761
+        ],
+        [
+          "4-NOT SPECIFIED",
+          227387
+        ],
+        [
+          "3-MEDIUM",
+          226627
+        ]
+      ],
+      "row_count": 5,
+      "elapsed_s": 0.0065,
+      "engine": "duckdb",
+      "used_override": false
+    },
+    "T05_customer_segment_acctbal": {
+      "rows": [
+        [
+          "AUTOMOBILE",
+          4495.681834679707,
+          149661
+        ],
+        [
+          "BUILDING",
+          4509.073485166033,
+          150297
+        ],
+        [
+          "FURNITURE",
+          4496.971036487116,
+          150190
+        ],
+        [
+          "HOUSEHOLD",
+          4508.414340724302,
+          149687
+        ],
+        [
+          "MACHINERY",
+          4494.998388039797,
+          150165
+        ]
+      ],
+      "row_count": 5,
+      "elapsed_s": 0.002,
+      "engine": "duckdb",
+      "used_override": false
+    },
+    "T06_region_revenue_join": {
+      "rows": [
+        [
+          "EUROPE",
+          218954324383.88123
+        ],
+        [
+          "MIDDLE EAST",
+          218773014374.5874
+        ],
+        [
+          "ASIA",
+          218445802361.88104
+        ],
+        [
+          "AMERICA",
+          216983842403.16672
+        ],
+        [
+          "AFRICA",
+          216678195723.70062
+        ]
+      ],
+      "row_count": 5,
+      "elapsed_s": 0.1817,
+      "engine": "duckdb",
+      "used_override": false
+    },
+    "T07_top_suppliers_by_supplycost": {
+      "rows": [
+        [
+          "Supplier#000037953",
+          282110076.92
+        ],
+        [
+          "Supplier#000009149",
+          279823150.1999999
+        ],
+        [
+          "Supplier#000045584",
+          279350302.23999995
+        ],
+        [
+          "Supplier#000027049",
+          275839624.86
+        ],
+        [
+          "Supplier#000049567",
+          275530761.45
+        ]
+      ],
+      "row_count": 5,
+      "elapsed_s": 0.0264,
+      "engine": "duckdb",
+      "used_override": false
+    },
+    "T08_nations_filter_subsumption": {
+      "rows": [
+        [
+          4,
+          "EGYPT"
+        ],
+        [
+          6,
+          "FRANCE"
+        ],
+        [
+          7,
+          "GERMANY"
+        ],
+        [
+          10,
+          "IRAN"
+        ],
+        [
+          11,
+          "IRAQ"
+        ],
+        [
+          13,
+          "JORDAN"
+        ],
+        [
+          19,
+          "ROMANIA"
+        ],
+        [
+          20,
+          "SAUDI ARABIA"
+        ],
+        [
+          22,
+          "RUSSIA"
+        ],
+        [
+          23,
+          "UNITED KINGDOM"
+        ]
+      ],
+      "row_count": 10,
+      "elapsed_s": 0.0006,
+      "engine": "duckdb",
+      "used_override": false
+    },
+    "T09_part_brand_counts": {
+      "rows": [
+        [
+          "Brand#33",
+          40473
+        ],
+        [
+          "Brand#35",
+          40347
+        ],
+        [
+          "Brand#12",
+          40344
+        ],
+        [
+          "Brand#44",
+          40284
+        ],
+        [
+          "Brand#21",
+          40271
+        ]
+      ],
+      "row_count": 5,
+      "elapsed_s": 0.0015,
+      "engine": "duckdb",
+      "used_override": false
+    },
+    "T10_whatif_nation_delete": {
+      "rows": [
+        [
+          20
+        ]
+      ],
+      "row_count": 1,
+      "elapsed_s": 0.0002,
+      "engine": "duckdb",
+      "used_override": false
+    },
+    "T11_orders_minmax_dates": {
+      "rows": [
+        [
+          "1992-01-01",
+          "1998-08-02"
+        ]
+      ],
+      "row_count": 1,
+      "elapsed_s": 0.0002,
+      "engine": "duckdb",
+      "used_override": false
+    },
+    "T12_typo_recovery_linestatus": {
+      "rows": [
+        [
+          "O",
+          4567389
+        ]
+      ],
+      "row_count": 1,
+      "elapsed_s": 0.0156,
+      "engine": "duckdb",
+      "used_override": false
+    }
+  }
+}

@@ -9,6 +9,8 @@ __pycache__/
 data/*.sqlite
 data/*.sqlite-wal
 data/*.sqlite-shm
+data/*.duckdb
+data/*.duckdb.wal
 data/*.parquet
 eval/results/*.jsonl
 eval/results/*.csv
