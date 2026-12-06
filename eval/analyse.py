@@ -70,6 +70,8 @@ def analyse_results(results_dir: Path) -> None:
         df["cache_hit_rate"] = 0.0
     if "status" not in df.columns:
         df["status"] = "ok"
+    else:
+        df["status"] = df["status"].fillna("ok")
     df["is_timeout"] = (df["status"] == "timeout").astype(float)
 
     summary = (
@@ -95,30 +97,125 @@ def analyse_results(results_dir: Path) -> None:
     )
     summary.to_csv(results_dir / "summary.csv", index=False)
 
-    # Chart 1: Speedup by scale factor
-    piv_time = summary.pivot(index="sf", columns="backend", values="time_mean")
-    if "direct" in piv_time.columns and "agentq" in piv_time.columns:
-        speedups = piv_time["direct"] / piv_time["agentq"]
-        fig, ax = plt.subplots(figsize=(6, 4))
-        ax.bar([f"SF {s}" for s in speedups.index], speedups.values)
+    # Headline comparison per scale factor: completed-on-both vs all-capped
+    headline_rows: list[dict[str, object]] = []
+    timeout_notes: list[str] = []
+    for sf_val, sf_df in df.groupby("sf"):
+        all_tasks = sorted(sf_df["task_id"].unique().tolist())
+        # A task is "completed on both" if it has status=='ok' on both direct and agentq
+        ok_direct = set(
+            sf_df[(sf_df["backend"] == "direct") & (sf_df["status"] == "ok")]["task_id"]
+        )
+        ok_agentq = set(
+            sf_df[(sf_df["backend"] == "agentq") & (sf_df["status"] == "ok")]["task_id"]
+        )
+        to_direct = sorted(
+            sf_df[(sf_df["backend"] == "direct") & (sf_df["status"] == "timeout")][
+                "task_id"
+            ].unique()
+        )
+        to_agentq = sorted(
+            sf_df[(sf_df["backend"] == "agentq") & (sf_df["status"] == "timeout")][
+                "task_id"
+            ].unique()
+        )
+        completed_tasks = (ok_direct & ok_agentq) - set(to_direct) - set(to_agentq)
+        timed_out_tasks = set(to_direct) | set(to_agentq)
+
+        comp_df = sf_df[sf_df["task_id"].isin(completed_tasks)]
+        d_comp = comp_df[comp_df["backend"] == "direct"]
+        a_comp = comp_df[comp_df["backend"] == "agentq"]
+
+        d_all = sf_df[sf_df["backend"] == "direct"]
+        a_all = sf_df[sf_df["backend"] == "agentq"]
+
+        d_t_comp = float(d_comp["elapsed_s"].mean()) if len(d_comp) else 0.0
+        a_t_comp = float(a_comp["elapsed_s"].mean()) if len(a_comp) else 0.0
+        sp_comp = (d_t_comp / a_t_comp) if a_t_comp > 0 else 0.0
+
+        d_t_all = float(d_all["elapsed_s"].mean()) if len(d_all) else 0.0
+        a_t_all = float(a_all["elapsed_s"].mean()) if len(a_all) else 0.0
+        sp_all = (d_t_all / a_t_all) if a_t_all > 0 else 0.0
+
+        d_r_comp = float(d_comp["rows_scanned"].mean()) if len(d_comp) else 0.0
+        a_r_comp = float(a_comp["rows_scanned"].mean()) if len(a_comp) else 0.0
+        rr_comp = ((d_r_comp - a_r_comp) / d_r_comp * 100.0) if d_r_comp > 0 else 0.0
+
+        to_desc_parts = []
+        if to_direct:
+            to_desc_parts.append(f"direct: {to_direct}")
+        if to_agentq:
+            to_desc_parts.append(f"agentq: {to_agentq}")
+        to_desc = "; ".join(to_desc_parts) if to_desc_parts else "none"
+
+        headline_rows.append(
+            {
+                "sf": sf_val,
+                "n_tasks_compared": len(completed_tasks),
+                "n_tasks_timed_out": len(timed_out_tasks),
+                "direct_time_completed_s": round(d_t_comp, 4),
+                "agentq_time_completed_s": round(a_t_comp, 4),
+                "speedup_completed": round(sp_comp, 2),
+                "speedup_all_capped": round(sp_all, 2),
+                "direct_rows_completed": round(d_r_comp, 1),
+                "agentq_rows_completed": round(a_r_comp, 1),
+                "rows_reduction_completed_pct": round(rr_comp, 1),
+                "timed_out_tasks": to_desc,
+            }
+        )
+        timeout_notes.append(f"SF {sf_val}: {len(timed_out_tasks)}/{len(all_tasks)} timed out")
+
+    headline_df = pd.DataFrame(headline_rows)
+    headline_df.to_csv(results_dir / "headline_comparison.csv", index=False)
+
+    # Chart 1: Speedup by scale factor (using speedup_completed + timeout note)
+    if len(headline_df):
+        fig, ax = plt.subplots(figsize=(7, 4.4))
+        x_labels = [f"SF {s}" for s in headline_df["sf"]]
+        bars = ax.bar(x_labels, headline_df["speedup_completed"])
         ax.axhline(1.0, color="gray", linestyle="--", linewidth=1)
-        ax.set_title("AgentQ Speedup over Direct by Scale Factor")
-        ax.set_ylabel("Speedup (Direct Time / AgentQ Time)")
-        plt.tight_layout()
+        for bar, sp in zip(bars, headline_df["speedup_completed"], strict=True):
+            ax.text(
+                bar.get_x() + bar.get_width() / 2,
+                bar.get_height() + 0.05,
+                f"{sp:.2f}x",
+                ha="center",
+                va="bottom",
+                fontsize=9,
+            )
+        ax.set_title("AgentQ Speedup over Direct (Completed Tasks on Both Backends)")
+        ax.set_ylabel("Speedup (Direct Mean Time / AgentQ Mean Time)")
+        fig.text(
+            0.5,
+            0.01,
+            "Timeouts excluded from speedup_completed: " + " | ".join(timeout_notes),
+            ha="center",
+            fontsize=8,
+            color="#4a5568",
+        )
+        plt.tight_layout(rect=(0, 0.05, 1, 1))
         plt.savefig(results_dir / "speedup_by_sf.png", dpi=150)
         plt.close(fig)
 
-    # Chart 2: Rows scanned by scale factor
-    piv_rows = summary.pivot(index="sf", columns="backend", values="rows_scanned_mean")
-    fig, ax = plt.subplots(figsize=(7, 4))
-    piv_rows.plot(kind="bar", ax=ax)
-    ax.set_title("Mean Rows Scanned per Task by Scale Factor")
-    ax.set_ylabel("Rows Scanned")
-    ax.set_xlabel("Scale Factor")
-    plt.xticks(rotation=0)
-    plt.tight_layout()
-    plt.savefig(results_dir / "rows_scanned.png", dpi=150)
-    plt.close(fig)
+    # Chart 2: Rows scanned by scale factor (completed tasks on both backends)
+    if len(headline_df):
+        fig, ax = plt.subplots(figsize=(7, 4))
+        piv_rows = headline_df.set_index("sf")[
+            ["agentq_rows_completed", "direct_rows_completed"]
+        ].rename(
+            columns={
+                "agentq_rows_completed": "agentq",
+                "direct_rows_completed": "direct",
+            }
+        )
+        piv_rows.plot(kind="bar", ax=ax)
+        ax.set_title("Mean Rows Scanned per Task (Completed on Both Backends)")
+        ax.set_ylabel("Rows Scanned")
+        ax.set_xlabel("Scale Factor")
+        plt.xticks(rotation=0)
+        plt.tight_layout()
+        plt.savefig(results_dir / "rows_scanned.png", dpi=150)
+        plt.close(fig)
 
     # Chart 3: Route mix (AgentQ)
     aq_df = df[df["backend"] == "agentq"]
@@ -189,11 +286,17 @@ def analyse_results(results_dir: Path) -> None:
         "",
         f"**Scale factors evaluated:** {sfs_present}",
         "",
-        "## 1. Multi-Scale Summary (Mean, Median, P95, Std Dev)",
+        "## 1. Headline Speedup & Rows-Scanned Reduction (Completed on Both vs All-Capped)",
+        "",
+        _df_to_markdown(headline_df),
+        "",
+        f"> **Timeout summary:** {' | '.join(timeout_notes)}",
+        "",
+        "## 2. Full Multi-Scale Summary (All Runs: Mean, Median, P95, Std Dev)",
         "",
         _df_to_markdown(summary),
         "",
-        "## 2. Route Distribution",
+        "## 3. Route Distribution",
         "",
         f"- **Total AgentQ probes:** {sum(route_counts.values())}",
         f"- **Route counts:** {dict(route_counts)}",
@@ -203,7 +306,7 @@ def analyse_results(results_dir: Path) -> None:
     if acc_summary:
         lines.extend(
             [
-                "## 3. Approximation Accuracy & 95% CI Coverage",
+                "## 4. Approximation Accuracy & 95% CI Coverage",
                 "",
                 "- **Diagnosis (Before Fix):** Initially, `95% CI coverage` was `88.0%` and mean "
                 "relative error was `19.27%` (median `2.98%`). Breakdown by task showed "
@@ -230,7 +333,7 @@ def analyse_results(results_dir: Path) -> None:
     if abl_df is not None:
         lines.extend(
             [
-                "## 4. Ablation Study (SF 0.1, 3 reps)",
+                "## 5. Ablation Study (SF 0.1, 3 reps)",
                 "",
                 _df_to_markdown(abl_df),
                 "",
@@ -264,7 +367,7 @@ def analyse_results(results_dir: Path) -> None:
                         llm_routes[str(rec.get("route", "unknown"))] += 1
         lines.extend(
             [
-                "## 5. Live LLM Agent Run (`qwen2.5-coder:7b` via Ollama, SF 0.1)",
+                "## 6. Live LLM Agent Run (`qwen2.5-coder:7b` via Ollama, SF 0.1)",
                 "",
                 _df_to_markdown(llm_summary),
                 "",
@@ -278,7 +381,7 @@ def analyse_results(results_dir: Path) -> None:
     else:
         lines.extend(
             [
-                "## 5. Live LLM Agent Run (Phase 11 Note)",
+                "## 6. Live LLM Agent Run (Phase 11 Note)",
                 "",
                 "- Configured for `LLM_PROVIDER=ollama` (`OLLAMA_MODEL=qwen2.5-coder:7b`). "
                 "Run `eval/run_eval.py --mode llm --reps 3` to populate `eval_llm.csv`.",
@@ -287,7 +390,7 @@ def analyse_results(results_dir: Path) -> None:
         )
     lines.extend(
         [
-            "## 6. Threats to Validity",
+            "## 7. Threats to Validity",
             "",
             "- **Single-node SQLite engine:** SQLite uses nested-loop joins (no hash joins), "
             "making unfiltered 4-way/5-way joins at SF 5 very slow; results on PostgreSQL or "
@@ -299,9 +402,9 @@ def analyse_results(results_dir: Path) -> None:
             "`GROUP BY` queries with small groups (`< 30` rows, flagged in "
             "`low_confidence_groups`).",
             "",
-            "## 7. Figures",
+            "## 8. Figures",
             "",
-            "- `speedup_by_sf.png`",
+            f"- `speedup_by_sf.png` — uses `speedup_completed` ({' | '.join(timeout_notes)})",
             "- `rows_scanned.png`",
             "- `route_mix.png`",
             "- `error_vs_ci.png`",
@@ -311,7 +414,7 @@ def analyse_results(results_dir: Path) -> None:
     )
 
     if metas:
-        lines.extend(["## 8. Run Metadata", "", "```json", json.dumps(metas, indent=2), "```", ""])
+        lines.extend(["## 9. Run Metadata", "", "```json", json.dumps(metas, indent=2), "```", ""])
 
     (results_dir / "RESULTS.md").write_text("\n".join(lines), encoding="utf-8")
     print(f"[analyse] Wrote summary.csv, charts, and RESULTS.md to {results_dir}")
