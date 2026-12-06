@@ -108,7 +108,7 @@ class SQLiteAdapter(DBAdapter):
                     return 1
                 return 0
 
-            conn.set_progress_handler(_progress, 10_000)
+            conn.set_progress_handler(_progress, 1_000)
 
         try:
             cur = conn.execute(sql, params)

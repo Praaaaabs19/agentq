@@ -11,7 +11,7 @@ from typing import Any
 import httpx
 
 from agentq.cache.schema_facts import SchemaFactsStore
-from agentq.engine.adapter import SQLiteAdapter
+from agentq.engine.adapter import QueryTimeoutError, SQLiteAdapter
 from agentq.planner.cost import CostEstimator
 
 
@@ -100,6 +100,20 @@ class DirectBackend(QueryBackend):
                         "actual_rows_scanned": max(est.estimated_rows_scanned, len(rows)),
                     },
                 }
+            except QueryTimeoutError as exc:
+                elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                return {
+                    "status": "timeout",
+                    "error": str(exc),
+                    "result": {"columns": [], "rows": [], "row_count": 0},
+                    "route": "direct",
+                    "label": "exact",
+                    "cost": {
+                        "elapsed_ms": round(elapsed_ms, 3),
+                        "db_queries": 1,
+                        "actual_rows_scanned": 0,
+                    },
+                }
             except Exception as exc:
                 elapsed_ms = (time.perf_counter() - t0) * 1000.0
                 return {
@@ -136,6 +150,20 @@ class DirectBackend(QueryBackend):
                     "elapsed_ms": round(elapsed_ms, 3),
                     "db_queries": 1,
                     "actual_rows_scanned": max(est.estimated_rows_scanned, res.row_count),
+                },
+            }
+        except QueryTimeoutError as exc:
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            return {
+                "status": "timeout",
+                "error": str(exc),
+                "result": {"columns": [], "rows": [], "row_count": 0},
+                "route": "direct",
+                "label": "exact",
+                "cost": {
+                    "elapsed_ms": round(elapsed_ms, 3),
+                    "db_queries": 1,
+                    "actual_rows_scanned": 0,
                 },
             }
         except Exception as exc:

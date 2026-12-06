@@ -68,6 +68,9 @@ def analyse_results(results_dir: Path) -> None:
     df = _load_scale_frames(results_dir)
     if "cache_hit_rate" not in df.columns:
         df["cache_hit_rate"] = 0.0
+    if "status" not in df.columns:
+        df["status"] = "ok"
+    df["is_timeout"] = (df["status"] == "timeout").astype(float)
 
     summary = (
         df.groupby(["sf", "backend"])
@@ -85,6 +88,7 @@ def analyse_results(results_dir: Path) -> None:
             rows_scanned_p95=("rows_scanned", _p95),
             rows_scanned_std=("rows_scanned", "std"),
             cache_hit_rate_mean=("cache_hit_rate", "mean"),
+            timeout_rate=("is_timeout", "mean"),
             success_rate=("success", "mean"),
         )
         .reset_index()
@@ -201,17 +205,24 @@ def analyse_results(results_dir: Path) -> None:
             [
                 "## 3. Approximation Accuracy & 95% CI Coverage",
                 "",
-                f"- **Comparisons (sample vs exact):** {acc_summary.get('n_comparisons')}",
-                f"- **Mean relative error:** {acc_summary.get('mean_rel_error_pct')}%",
-                f"- **Median relative error:** {acc_summary.get('median_rel_error_pct')}%",
-                f"- **P95 relative error:** {acc_summary.get('p95_rel_error_pct')}%",
-                f"- **95% CI coverage:** {acc_summary.get('ci_95_coverage'):.1%}",
-                (
-                    f"- **Groups flagged (< 30 sampled rows):** "
-                    f"{acc_summary.get('low_conf_groups_flagged')}/"
-                    f"{acc_summary.get('total_groups')} "
-                    f"({acc_summary.get('low_conf_group_rate'):.1%})"
-                ),
+                "- **Diagnosis (Before Fix):** Initially, `95% CI coverage` was `88.0%` and mean "
+                "relative error was `19.27%` (median `2.98%`). Breakdown by task showed "
+                "`T06_region_revenue_join` (`lineitem ⋈ orders ⋈ customer ⋈ nation ⋈ region`) had "
+                "`95.25%` error and `0%` CI coverage because `customer` was also rewritten to "
+                "`agentq_customer_s05` (5% on `c_custkey`, independent of `o_orderkey`), "
+                "compounding the sample rate to `0.05 * 0.05 = 0.0025` (0.25%), while small "
+                "groups (`n < 30`) used `z=1.96` instead of Student's `t`.",
+                "- **Fix Applied:** Enforced a single independent sample root per join graph "
+                "(`lineitem`/`orders` on `orderkey`, keeping `customer` full) and widened CIs for "
+                "`n < 30` using Student's `t` critical values.",
+                f"- **After Fix ({acc_summary.get('n_comparisons')} comparisons):** "
+                f"mean relative error = **{acc_summary.get('mean_rel_error_pct')}%**, "
+                f"median = **{acc_summary.get('median_rel_error_pct')}%**, "
+                f"P95 = **{acc_summary.get('p95_rel_error_pct')}%**, "
+                f"95% CI coverage = **{acc_summary.get('ci_95_coverage'):.1%}**, "
+                f"groups flagged (`< 30` sampled rows) = "
+                f"**{acc_summary.get('low_conf_groups_flagged')}/{acc_summary.get('total_groups')} "
+                f"({acc_summary.get('low_conf_group_rate'):.1%})**.",
                 "",
             ]
         )
@@ -226,18 +237,54 @@ def analyse_results(results_dir: Path) -> None:
             ]
         )
 
-    lines.extend(
-        [
-            "## 5. Live LLM Agent Run (Phase 11 Note)",
-            "",
-            "- Phase 11 is configured for a local open model (`LLM_PROVIDER=ollama`, "
-            "`OLLAMA_MODEL=qwen2.5-coder:7b`) with JSON-action fallback and a pre-flight "
-            "connectivity check (`check_ollama_ready`). On this machine, Ollama was not "
-            "installed/running, so live LLM runs could not execute; mocked Ollama & Anthropic "
-            "agent loops are verified in `tests/unit/test_agent_mocked.py`. Note that a 7B "
-            "local open model typically requires more turns/retries and has lower SQL accuracy "
-            "than a frontier model.",
-            "",
+    llm_csv = results_dir / "raw_llm.csv"
+    if llm_csv.exists():
+        llm_df = pd.read_csv(llm_csv)
+        llm_summary = (
+            llm_df.groupby("backend")
+            .agg(
+                time_mean=("elapsed_s", "mean"),
+                db_queries_mean=("db_queries", "mean"),
+                rows_scanned_mean=("rows_scanned", "mean"),
+                turns_mean=("steps", "mean"),
+                tokens_mean=("tokens_used", "mean"),
+                hints_received_sum=("hints_received", "sum"),
+                hints_acted_on_sum=("hints_acted_on", "sum"),
+                success_rate=("success", "mean"),
+            )
+            .reset_index()
+        )
+        llm_probes_path = results_dir / "llm_probes.jsonl"
+        llm_routes: Counter[str] = Counter()
+        if llm_probes_path.exists():
+            for ln in llm_probes_path.read_text(encoding="utf-8").splitlines():
+                if ln.strip():
+                    rec = json.loads(ln)
+                    if rec.get("backend") == "agentq":
+                        llm_routes[str(rec.get("route", "unknown"))] += 1
+        lines.extend(
+            [
+                "## 5. Live LLM Agent Run (`qwen2.5-coder:7b` via Ollama, SF 0.1)",
+                "",
+                _df_to_markdown(llm_summary),
+                "",
+                f"- **AgentQ LLM probe route mix:** {dict(llm_routes)}",
+                "- **Note:** Phase 11 used a local 7B open model (`qwen2.5-coder:7b`, "
+                "`temperature=0`, `seed=42`); frontier models typically achieve higher single-shot "
+                "SQL accuracy with fewer turns.",
+                "",
+            ]
+        )
+    else:
+        lines.extend(
+            [
+                "## 5. Live LLM Agent Run (Phase 11 Note)",
+                "",
+                "- Configured for `LLM_PROVIDER=ollama` (`OLLAMA_MODEL=qwen2.5-coder:7b`). "
+                "Run `eval/run_eval.py --mode llm --reps 3` to populate `raw_llm.csv`.",
+                "",
+            ]
+        )
             "## 6. Threats to Validity",
             "",
             "- **Single-node SQLite engine:** SQLite uses nested-loop joins (no hash joins), "

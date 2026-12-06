@@ -23,7 +23,7 @@ from agent.backends import AgentQBackend, DirectBackend, QueryBackend  # noqa: E
 from agent.llm_agent import run_llm_task  # noqa: E402
 from agentq.api.app import create_app  # noqa: E402
 from agentq.config import Settings  # noqa: E402
-from agentq.engine.adapter import SQLiteAdapter  # noqa: E402
+from agentq.engine.adapter import QueryTimeoutError, SQLiteAdapter  # noqa: E402
 
 
 def _git_commit_hash() -> str:
@@ -105,12 +105,13 @@ def _compute_approx_errors(
 def _run_replay_task(
     task: dict[str, Any],
     backend: QueryBackend,
-    gt_rows: list[list[Any]],
+    gt_rows: list[list[Any]] | None,
     adapter: SQLiteAdapter,
     *,
     sf: float,
     seed: int,
     commit: str,
+    timeout_s: float = 30.0,
 ) -> dict[str, Any]:
     t0 = time.perf_counter()
     db_queries = 0
@@ -119,6 +120,7 @@ def _run_replay_task(
     approx_probes: list[tuple[str, list[list[Any]]]] = []
     last_rows: list[list[Any]] = []
     trace = task.get("replay_trace", [])
+    timed_out = False
 
     for step in trace:
         sql = step.get("sql", "")
@@ -137,15 +139,26 @@ def _run_replay_task(
         rows_scanned += int(cost.get("actual_rows_scanned", 0))
         route = str(out.get("route", "unknown"))
         routes.append(route)
+        hints = out.get("hints") or []
+        if out.get("status") == "timeout" or any(h.get("kind") == "timeout" for h in hints):
+            timed_out = True
+            break
         if out.get("status") == "ok":
             last_rows = out.get("result", {}).get("rows", [])
             if out.get("label") in ("approximate", "cached-approximate") and sql.strip():
                 approx_probes.append((sql, last_rows))
 
-    elapsed_s = time.perf_counter() - t0
-    success = _rows_match(last_rows, gt_rows, task.get("comparison", "exact"))
+    elapsed_s = timeout_s if timed_out else (time.perf_counter() - t0)
+    status = "timeout" if timed_out else "ok"
+    success = (
+        False
+        if (timed_out or gt_rows is None)
+        else _rows_match(last_rows, gt_rows, task.get("comparison", "exact"))
+    )
     approx_errors = (
-        _compute_approx_errors(approx_probes, adapter) if backend.name == "agentq" else []
+        _compute_approx_errors(approx_probes, adapter)
+        if (backend.name == "agentq" and not timed_out)
+        else []
     )
     cache_hits = sum(1 for r in routes if r in ("cache", "partial-cache", "schema"))
     cache_hit_rate = (cache_hits / len(routes)) if routes else 0.0
@@ -155,6 +168,7 @@ def _run_replay_task(
         "commit": commit,
         "task_id": task["id"],
         "backend": backend.name,
+        "status": status,
         "elapsed_s": round(elapsed_s, 4),
         "db_queries": db_queries,
         "rows_scanned": rows_scanned,
@@ -188,11 +202,16 @@ def run_evaluation(
         tasks = yaml.safe_load(fh)["tasks"]
 
     adapter = SQLiteAdapter(db_path, read_only=True)
-    gt_cache: dict[str, list[list[Any]]] = {}
+    gt_cache: dict[str, list[list[Any]] | None] = {}
     for t in tasks:
-        gt_cache[t["id"]] = adapter.execute(
-            t["ground_truth_sql"], max_rows=1000, timeout_s=max(timeout_s, 600.0)
-        ).rows
+        print(f"[gt] Computing ground truth for {t['id']}...", flush=True)
+        try:
+            gt_cache[t["id"]] = adapter.execute(
+                t["ground_truth_sql"], max_rows=1000, timeout_s=timeout_s
+            ).rows
+        except QueryTimeoutError:
+            print(f"[gt] {t['id']} timed out at {timeout_s}s", flush=True)
+            gt_cache[t["id"]] = None
 
     direct_backend = DirectBackend(db_path, timeout_s=timeout_s)
     settings = Settings(
@@ -246,18 +265,38 @@ def run_evaluation(
                             "cache_hit_rate": round(
                                 (cache_hits / len(res.routes)) if res.routes else 0.0, 4
                             ),
-                            "success": _rows_match(
-                                res.final_rows, gt_cache[t["id"]], t.get("comparison", "exact")
+                            "success": (
+                                False
+                                if gt_cache[t["id"]] is None
+                                else _rows_match(
+                                    res.final_rows,
+                                    gt_cache[t["id"]] or [],
+                                    t.get("comparison", "exact"),
+                                )
                             ),
+                            "status": "ok",
                             "routes": res.routes,
                             "approx_errors_pct": [],
                         }
                     else:
                         rec = _run_replay_task(
-                            t, backend, gt_cache[t["id"]], adapter, sf=sf, seed=seed, commit=commit
+                            t,
+                            backend,
+                            gt_cache[t["id"]],
+                            adapter,
+                            sf=sf,
+                            seed=seed,
+                            commit=commit,
+                            timeout_s=timeout_s,
                         )
                         rec["rep"] = rep
 
+                    print(
+                        f"[eval] sf={sf} rep={rep}/{reps} backend={backend.name} "
+                        f"task={t['id']} status={rec.get('status', 'ok')} "
+                        f"time={rec['elapsed_s']}s success={rec['success']}",
+                        flush=True,
+                    )
                     records.append(rec)
                     with out_path.open("a", encoding="utf-8") as fh:
                         fh.write(json.dumps(rec) + "\n")

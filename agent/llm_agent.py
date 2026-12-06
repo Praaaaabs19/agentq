@@ -456,14 +456,21 @@ def _run_ollama_loop(
             break
 
         bad_json_retried = False
-        action = str(parsed.get("action", "")).lower()
+        action = str(parsed.get("action") or parsed.get("name") or "").lower()
+        args_obj = parsed.get("arguments") if isinstance(parsed.get("arguments"), dict) else parsed
         if action == "run_sql":
-            cur_sql = str(parsed.get("sql", ""))
+            cur_sql = str(args_obj.get("sql", ""))
+            if pending_suggestions and cur_sql != last_sql:
+                if any(s and s.lower() in cur_sql.lower() for s in pending_suggestions) or (
+                    last_sql is not None and cur_sql.strip() != last_sql.strip()
+                ):
+                    hints_acted_on += 1
+                pending_suggestions = []
             out = backend.run_sql(
                 cur_sql,
-                mode=str(parsed.get("mode", "explore")),
-                intent=str(parsed.get("intent", "")),
-                what_if_statements=parsed.get("what_if_statements"),
+                mode=str(args_obj.get("mode", "explore")),
+                intent=str(args_obj.get("intent", "")),
+                what_if_statements=args_obj.get("what_if_statements"),
                 session_id=f"{backend.name}-{task_id}",
             )
             last_sql = cur_sql
@@ -484,12 +491,29 @@ def _run_ollama_loop(
                     "rows_scanned": int(cost.get("actual_rows_scanned", 0)),
                 }
             )
+            raw_hints = out.get("hints") or []
+            if raw_hints:
+                hints_received += len(raw_hints)
+                pending_suggestions = [
+                    str(h.get("suggestion")) for h in raw_hints if h.get("suggestion")
+                ]
             if out.get("status") == "ok":
                 last_rows = out.get("result", {}).get("rows", [])
             messages.append({"role": "user", "content": json.dumps(out)[:8000]})
             continue
         if action == "get_schema" and backend.supports_schema_tool:
-            out = backend.get_schema(parsed.get("table"))
+            out = backend.get_schema(args_obj.get("table"))
+            probe_logs.append(
+                {
+                    "task_id": task_id,
+                    "backend": backend.name,
+                    "step": step,
+                    "route": "schema",
+                    "label": "schema",
+                    "db_queries": 0,
+                    "rows_scanned": 0,
+                }
+            )
             messages.append({"role": "user", "content": json.dumps(out)[:8000]})
             continue
 

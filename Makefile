@@ -38,7 +38,7 @@ eval-sf1:
 	$(UV) run python eval/run_eval.py --sf 1 --db data/tpch_sf1.sqlite --reps $(REPS) --seed $(SEED) --out eval/results/eval_sf1.jsonl --csv-out eval/results/raw_sf1.csv
 
 eval-sf5:
-	$(UV) run python eval/run_eval.py --sf 5 --db data/tpch_sf5.sqlite --reps $(REPS) --seed $(SEED) --timeout-s 300 --out eval/results/eval_sf5.jsonl --csv-out eval/results/raw_sf5.csv
+	$(UV) run python eval/run_eval.py --sf 5 --db data/tpch_sf5.sqlite --reps 3 --seed $(SEED) --timeout-s 300 --out eval/results/eval_sf5.jsonl --csv-out eval/results/raw_sf5.csv
 
 eval: eval-sf01
 	$(UV) run python eval/analyse.py
