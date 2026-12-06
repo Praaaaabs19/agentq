@@ -1,0 +1,4 @@
+sf,n_tasks_compared,n_tasks_timed_out,direct_time_completed_s,agentq_time_completed_s,speedup_completed,speedup_all_capped,direct_rows_completed,agentq_rows_completed,rows_reduction_completed_pct,timed_out_tasks
+0.1,12,0,0.2131,0.0937,2.27,2.27,255610.8,101586.3,60.3,none
+1.0,12,0,2.8588,1.1178,2.56,2.56,2547085.8,1005542.1,60.5,none
+5.0,10,2,53.2193,28.9414,1.84,1.27,15275135.6,5961340.1,61.0,"direct: ['T01_late_deliveries_by_nation', 'T06_region_revenue_join']; agentq: ['T01_late_deliveries_by_nation', 'T06_region_revenue_join']"

@@ -209,8 +209,8 @@ def analyse_results(results_dir: Path) -> None:
             }
         )
         piv_rows.plot(kind="bar", ax=ax)
-        ax.set_title("Mean Rows Scanned per Task (Completed on Both Backends)")
-        ax.set_ylabel("Rows Scanned")
+        ax.set_title("Mean Estimated Rows Scanned per Task (Completed on Both Backends)")
+        ax.set_ylabel("Estimated Rows Scanned")
         ax.set_xlabel("Scale Factor")
         plt.xticks(rotation=0)
         plt.tight_layout()
@@ -269,7 +269,7 @@ def analyse_results(results_dir: Path) -> None:
         axes[0].set_title("Ablation: Mean Task Time (s)")
         axes[0].tick_params(axis="x", rotation=25)
         axes[1].bar(abl_df["variant"], abl_df["rows_scanned_mean"])
-        axes[1].set_title("Ablation: Mean Rows Scanned")
+        axes[1].set_title("Ablation: Mean Estimated Rows Scanned")
         axes[1].tick_params(axis="x", rotation=25)
         plt.tight_layout()
         plt.savefig(results_dir / "ablation_bars.png", dpi=150)
@@ -286,15 +286,32 @@ def analyse_results(results_dir: Path) -> None:
         "",
         f"**Scale factors evaluated:** {sfs_present}",
         "",
-        "## 1. Headline Speedup & Rows-Scanned Reduction (Completed on Both vs All-Capped)",
+        (
+            "## 1. Headline Speedup & Estimated Rows-Scanned Reduction "
+            "(Completed on Both vs All-Capped)"
+        ),
         "",
         _df_to_markdown(headline_df),
         "",
         f"> **Timeout summary:** {' | '.join(timeout_notes)}",
         "",
+        "### How rows scanned is estimated",
+        "",
+        "The `rows_scanned` columns in `summary.csv` and `headline_comparison.csv` report "
+        "**estimated rows scanned** from `CostEstimator` (`agentq/planner/cost.py` using "
+        "`EXPLAIN QUERY PLAN` and table row counts), not a runtime operator counter: a full-table "
+        "`SCAN` counts the table's row count, a primary-key lookup counts `1`, a secondary-index "
+        "search counts `5%` of the table, approximate queries count the sampled rows, and the same "
+        "estimator is used for both backends.",
+        "",
         "## 2. Full Multi-Scale Summary (All Runs: Mean, Median, P95, Std Dev)",
         "",
         _df_to_markdown(summary),
+        "",
+        "> **Column note (`summary.csv` & `headline_comparison.csv`):** `rows_scanned_mean`, "
+        "`rows_scanned_median`, `rows_scanned_p95`, `rows_scanned_std`, `direct_rows_completed`, "
+        "`agentq_rows_completed`, and `rows_reduction_completed_pct` all measure **estimated rows "
+        "scanned**.",
         "",
         "## 3. Route Distribution",
         "",
@@ -405,7 +422,10 @@ def analyse_results(results_dir: Path) -> None:
             "## 8. Figures",
             "",
             f"- `speedup_by_sf.png` — uses `speedup_completed` ({' | '.join(timeout_notes)})",
-            "- `rows_scanned.png`",
+            (
+                "- `rows_scanned.png` — mean estimated rows scanned per task "
+                "(completed on both backends)"
+            ),
             "- `route_mix.png`",
             "- `error_vs_ci.png`",
             "- `ablation_bars.png`",
