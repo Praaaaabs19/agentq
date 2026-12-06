@@ -237,7 +237,7 @@ def analyse_results(results_dir: Path) -> None:
             ]
         )
 
-    llm_csv = results_dir / "raw_llm.csv"
+    llm_csv = results_dir / "eval_llm.csv"
     if llm_csv.exists():
         llm_df = pd.read_csv(llm_csv)
         llm_summary = (
@@ -281,10 +281,12 @@ def analyse_results(results_dir: Path) -> None:
                 "## 5. Live LLM Agent Run (Phase 11 Note)",
                 "",
                 "- Configured for `LLM_PROVIDER=ollama` (`OLLAMA_MODEL=qwen2.5-coder:7b`). "
-                "Run `eval/run_eval.py --mode llm --reps 3` to populate `raw_llm.csv`.",
+                "Run `eval/run_eval.py --mode llm --reps 3` to populate `eval_llm.csv`.",
                 "",
             ]
         )
+    lines.extend(
+        [
             "## 6. Threats to Validity",
             "",
             "- **Single-node SQLite engine:** SQLite uses nested-loop joins (no hash joins), "

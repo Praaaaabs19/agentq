@@ -4,12 +4,12 @@
 
 ## 1. Multi-Scale Summary (Mean, Median, P95, Std Dev)
 
-| sf | backend | time_mean | time_median | time_p95 | time_std | db_queries_mean | db_queries_median | db_queries_p95 | db_queries_std | rows_scanned_mean | rows_scanned_median | rows_scanned_p95 | rows_scanned_std | cache_hit_rate_mean | success_rate |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 0.1000 | agentq | 0.0937 | 0.0355 | 0.3601 | 0.1247 | 2.0000 | 2.0000 | 3.0000 | 0.8234 | 101586.3333 | 26263.0000 | 661188.0000 | 188253.8466 | 0.2861 | 1.0000 |
-| 0.1000 | direct | 0.2131 | 0.0586 | 0.8593 | 0.2984 | 2.7500 | 3.0000 | 4.0000 | 0.6001 | 255610.8333 | 35000.0000 | 1801716.0000 | 506059.3346 | 0.0000 | 1.0000 |
-| 1.0000 | agentq | 1.1178 | 0.3400 | 4.6309 | 1.6226 | 2.3333 | 2.5000 | 4.0000 | 0.9508 | 1005542.0833 | 191387.5000 | 6603537.0000 | 1884203.4338 | 0.1833 | 1.0000 |
-| 1.0000 | direct | 2.8588 | 0.7238 | 11.9179 | 4.1774 | 2.7500 | 3.0000 | 4.0000 | 0.6001 | 2547085.8333 | 350000.0000 | 18003645.0000 | 5060563.5507 | 0.0000 | 1.0000 |
+| sf | backend | time_mean | time_median | time_p95 | time_std | db_queries_mean | db_queries_median | db_queries_p95 | db_queries_std | rows_scanned_mean | rows_scanned_median | rows_scanned_p95 | rows_scanned_std | cache_hit_rate_mean | timeout_rate | success_rate |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 0.1000 | agentq | 0.0937 | 0.0355 | 0.3601 | 0.1247 | 2.0000 | 2.0000 | 3.0000 | 0.8234 | 101586.3333 | 26263.0000 | 661188.0000 | 188253.8466 | 0.2861 | 0.0000 | 1.0000 |
+| 0.1000 | direct | 0.2131 | 0.0586 | 0.8593 | 0.2984 | 2.7500 | 3.0000 | 4.0000 | 0.6001 | 255610.8333 | 35000.0000 | 1801716.0000 | 506059.3346 | 0.0000 | 0.0000 | 1.0000 |
+| 1.0000 | agentq | 1.1178 | 0.3400 | 4.6309 | 1.6226 | 2.3333 | 2.5000 | 4.0000 | 0.9508 | 1005542.0833 | 191387.5000 | 6603537.0000 | 1884203.4338 | 0.1833 | 0.0000 | 1.0000 |
+| 1.0000 | direct | 2.8588 | 0.7238 | 11.9179 | 4.1774 | 2.7500 | 3.0000 | 4.0000 | 0.6001 | 2547085.8333 | 350000.0000 | 18003645.0000 | 5060563.5507 | 0.0000 | 0.0000 | 1.0000 |
 
 ## 2. Route Distribution
 
@@ -18,26 +18,29 @@
 
 ## 3. Approximation Accuracy & 95% CI Coverage
 
-- **Comparisons (sample vs exact):** 75
-- **Mean relative error:** 19.271%
-- **Median relative error:** 2.98%
-- **P95 relative error:** 94.818%
-- **95% CI coverage:** 88.0%
-- **Groups flagged (< 30 sampled rows):** 6/63 (9.5%)
+- **Diagnosis (Before Fix):** Initially, `95% CI coverage` was `88.0%` and mean relative error was `19.27%` (median `2.98%`). Breakdown by task showed `T06_region_revenue_join` (`lineitem ⋈ orders ⋈ customer ⋈ nation ⋈ region`) had `95.25%` error and `0%` CI coverage because `customer` was also rewritten to `agentq_customer_s05` (5% on `c_custkey`, independent of `o_orderkey`), compounding the sample rate to `0.05 * 0.05 = 0.0025` (0.25%), while small groups (`n < 30`) used `z=1.96` instead of Student's `t`.
+- **Fix Applied:** Enforced a single independent sample root per join graph (`lineitem`/`orders` on `orderkey`, keeping `customer` full) and widened CIs for `n < 30` using Student's `t` critical values.
+- **After Fix (75 comparisons):** mean relative error = **3.273%**, median = **1.96%**, P95 = **10.484%**, 95% CI coverage = **94.7%**, groups flagged (`< 30` sampled rows) = **5/63 (7.9%)**.
 
 ## 4. Ablation Study (SF 0.1, 3 reps)
 
 | variant | time_mean | db_queries_mean | rows_scanned_mean | hints_mean |
 | --- | --- | --- | --- | --- |
-| full_agentq | 0.0754 | 2.0000 | 101586.3333 | 0.5833 |
-| no_approx | 0.1370 | 1.7500 | 255610.0000 | 0.1667 |
-| no_cache | 0.0778 | 2.3333 | 101586.3333 | 0.6667 |
-| no_fragments | 0.0808 | 2.4167 | 102066.0000 | 0.5833 |
-| no_hints | 0.0761 | 2.0000 | 101586.3333 | 0.4167 |
+| full_agentq | 0.1003 | 2.0000 | 113632.1667 | 0.3333 |
+| no_approx | 0.1251 | 1.7500 | 255610.0000 | 0.1667 |
+| no_cache | 0.1026 | 2.3333 | 113632.1667 | 0.4167 |
+| no_fragments | 0.0826 | 2.4167 | 113623.9167 | 0.3333 |
+| no_hints | 0.1002 | 2.0000 | 113632.1667 | 0.1667 |
 
-## 5. Live LLM Agent Run (Phase 11 Note)
+## 5. Live LLM Agent Run (`qwen2.5-coder:7b` via Ollama, SF 0.1)
 
-- Phase 11 is configured for a local open model (`LLM_PROVIDER=ollama`, `OLLAMA_MODEL=qwen2.5-coder:7b`) with JSON-action fallback and a pre-flight connectivity check (`check_ollama_ready`). On this machine, Ollama was not installed/running, so live LLM runs could not execute; mocked Ollama & Anthropic agent loops are verified in `tests/unit/test_agent_mocked.py`. Note that a 7B local open model typically requires more turns/retries and has lower SQL accuracy than a frontier model.
+| backend | time_mean | db_queries_mean | rows_scanned_mean | turns_mean | tokens_mean | hints_received_sum | hints_acted_on_sum | success_rate |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| agentq | 14.4278 | 1.7222 | 165909.6667 | 2.8056 | 3109.5556 | 66 | 13 | 0.7500 |
+| direct | 15.4817 | 2.7222 | 176582.6389 | 3.6389 | 3874.6111 | 0 | 0 | 0.7500 |
+
+- **AgentQ LLM probe route mix:** {'exact': 113, 'sample': 5, 'schema': 5}
+- **Note:** Phase 11 used a local 7B open model (`qwen2.5-coder:7b`, `temperature=0`, `seed=42`); frontier models typically achieve higher single-shot SQL accuracy with fewer turns.
 
 ## 6. Threats to Validity
 
@@ -60,9 +63,9 @@
   {
     "sf": 0.1,
     "seed": 42,
-    "reps": 5,
-    "mode": "replay",
-    "commit": "5c29892",
+    "reps": 3,
+    "mode": "llm",
+    "commit": "d852cca",
     "db_path": "data/tpch_sf0_1.sqlite",
     "machine": {
       "os": "macOS-26.4.1-arm64-arm-64bit-Mach-O",

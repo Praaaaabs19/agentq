@@ -1,9 +1,9 @@
 {
   "sf": 0.1,
   "seed": 42,
-  "reps": 1,
+  "reps": 3,
   "mode": "llm",
-  "commit": "c0a393f",
+  "commit": "d852cca",
   "db_path": "data/tpch_sf0_1.sqlite",
   "machine": {
     "os": "macOS-26.4.1-arm64-arm-64bit-Mach-O",

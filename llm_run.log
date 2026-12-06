@@ -1,0 +1,85 @@
+[gt] Computing ground truth for T01_late_deliveries_by_nation...
+[gt] Computing ground truth for T02_revenue_by_returnflag...
+[gt] Computing ground truth for T03_shipmode_avg_discount...
+[gt] Computing ground truth for T04_orders_by_priority...
+[gt] Computing ground truth for T05_customer_segment_acctbal...
+[gt] Computing ground truth for T06_region_revenue_join...
+[gt] Computing ground truth for T07_top_suppliers_by_supplycost...
+[gt] Computing ground truth for T08_nations_filter_subsumption...
+[gt] Computing ground truth for T09_part_brand_counts...
+[gt] Computing ground truth for T10_whatif_nation_delete...
+[gt] Computing ground truth for T11_orders_minmax_dates...
+[gt] Computing ground truth for T12_typo_recovery_linestatus...
+[eval] sf=0.1 rep=1/3 backend=direct task=T01_late_deliveries_by_nation status=ok time=12.732s success=True
+[eval] sf=0.1 rep=1/3 backend=direct task=T02_revenue_by_returnflag status=ok time=8.9262s success=True
+[eval] sf=0.1 rep=1/3 backend=direct task=T03_shipmode_avg_discount status=ok time=33.1504s success=True
+[eval] sf=0.1 rep=1/3 backend=direct task=T04_orders_by_priority status=ok time=7.936s success=True
+[eval] sf=0.1 rep=1/3 backend=direct task=T05_customer_segment_acctbal status=ok time=10.0005s success=True
+[eval] sf=0.1 rep=1/3 backend=direct task=T06_region_revenue_join status=ok time=49.3223s success=False
+[eval] sf=0.1 rep=1/3 backend=direct task=T07_top_suppliers_by_supplycost status=ok time=12.2599s success=True
+[eval] sf=0.1 rep=1/3 backend=direct task=T08_nations_filter_subsumption status=ok time=7.6473s success=True
+[eval] sf=0.1 rep=1/3 backend=direct task=T09_part_brand_counts status=ok time=2.9027s success=False
+[eval] sf=0.1 rep=1/3 backend=direct task=T10_whatif_nation_delete status=ok time=7.7859s success=False
+[eval] sf=0.1 rep=1/3 backend=direct task=T11_orders_minmax_dates status=ok time=5.5091s success=True
+[eval] sf=0.1 rep=1/3 backend=direct task=T12_typo_recovery_linestatus status=ok time=5.2432s success=True
+[eval] sf=0.1 rep=1/3 backend=agentq task=T01_late_deliveries_by_nation status=ok time=10.6857s success=True
+[eval] sf=0.1 rep=1/3 backend=agentq task=T02_revenue_by_returnflag status=ok time=14.5942s success=True
+[eval] sf=0.1 rep=1/3 backend=agentq task=T03_shipmode_avg_discount status=ok time=16.4597s success=True
+[eval] sf=0.1 rep=1/3 backend=agentq task=T04_orders_by_priority status=ok time=9.971s success=False
+[eval] sf=0.1 rep=1/3 backend=agentq task=T05_customer_segment_acctbal status=ok time=13.2557s success=True
+[eval] sf=0.1 rep=1/3 backend=agentq task=T06_region_revenue_join status=ok time=22.957s success=False
+[eval] sf=0.1 rep=1/3 backend=agentq task=T07_top_suppliers_by_supplycost status=ok time=13.8731s success=True
+[eval] sf=0.1 rep=1/3 backend=agentq task=T08_nations_filter_subsumption status=ok time=8.7177s success=True
+[eval] sf=0.1 rep=1/3 backend=agentq task=T09_part_brand_counts status=ok time=13.6377s success=False
+[eval] sf=0.1 rep=1/3 backend=agentq task=T10_whatif_nation_delete status=ok time=5.6298s success=True
+[eval] sf=0.1 rep=1/3 backend=agentq task=T11_orders_minmax_dates status=ok time=6.4209s success=True
+[eval] sf=0.1 rep=1/3 backend=agentq task=T12_typo_recovery_linestatus status=ok time=6.0531s success=True
+[eval] sf=0.1 rep=2/3 backend=direct task=T01_late_deliveries_by_nation status=ok time=10.5918s success=True
+[eval] sf=0.1 rep=2/3 backend=direct task=T02_revenue_by_returnflag status=ok time=9.984s success=True
+[eval] sf=0.1 rep=2/3 backend=direct task=T03_shipmode_avg_discount status=ok time=37.8843s success=True
+[eval] sf=0.1 rep=2/3 backend=direct task=T04_orders_by_priority status=ok time=9.4234s success=True
+[eval] sf=0.1 rep=2/3 backend=direct task=T05_customer_segment_acctbal status=ok time=12.5274s success=True
+[eval] sf=0.1 rep=2/3 backend=direct task=T06_region_revenue_join status=ok time=60.3767s success=False
+[eval] sf=0.1 rep=2/3 backend=direct task=T07_top_suppliers_by_supplycost status=ok time=14.8764s success=True
+[eval] sf=0.1 rep=2/3 backend=direct task=T08_nations_filter_subsumption status=ok time=9.1074s success=True
+[eval] sf=0.1 rep=2/3 backend=direct task=T09_part_brand_counts status=ok time=3.1886s success=False
+[eval] sf=0.1 rep=2/3 backend=direct task=T10_whatif_nation_delete status=ok time=25.8383s success=False
+[eval] sf=0.1 rep=2/3 backend=direct task=T11_orders_minmax_dates status=ok time=6.2433s success=True
+[eval] sf=0.1 rep=2/3 backend=direct task=T12_typo_recovery_linestatus status=ok time=4.9572s success=True
+[eval] sf=0.1 rep=2/3 backend=agentq task=T01_late_deliveries_by_nation status=ok time=11.2669s success=True
+[eval] sf=0.1 rep=2/3 backend=agentq task=T02_revenue_by_returnflag status=ok time=10.8657s success=True
+[eval] sf=0.1 rep=2/3 backend=agentq task=T03_shipmode_avg_discount status=ok time=41.2887s success=True
+[eval] sf=0.1 rep=2/3 backend=agentq task=T04_orders_by_priority status=ok time=11.0184s success=False
+[eval] sf=0.1 rep=2/3 backend=agentq task=T05_customer_segment_acctbal status=ok time=11.5727s success=True
+[eval] sf=0.1 rep=2/3 backend=agentq task=T06_region_revenue_join status=ok time=84.075s success=False
+[eval] sf=0.1 rep=2/3 backend=agentq task=T07_top_suppliers_by_supplycost status=ok time=14.8428s success=True
+[eval] sf=0.1 rep=2/3 backend=agentq task=T08_nations_filter_subsumption status=ok time=9.256s success=True
+[eval] sf=0.1 rep=2/3 backend=agentq task=T09_part_brand_counts status=ok time=14.6253s success=False
+[eval] sf=0.1 rep=2/3 backend=agentq task=T10_whatif_nation_delete status=ok time=6.5147s success=True
+[eval] sf=0.1 rep=2/3 backend=agentq task=T11_orders_minmax_dates status=ok time=7.0868s success=True
+[eval] sf=0.1 rep=2/3 backend=agentq task=T12_typo_recovery_linestatus status=ok time=6.0196s success=True
+[eval] sf=0.1 rep=3/3 backend=direct task=T01_late_deliveries_by_nation status=ok time=11.8763s success=True
+[eval] sf=0.1 rep=3/3 backend=direct task=T02_revenue_by_returnflag status=ok time=10.7537s success=True
+[eval] sf=0.1 rep=3/3 backend=direct task=T03_shipmode_avg_discount status=ok time=40.9443s success=True
+[eval] sf=0.1 rep=3/3 backend=direct task=T04_orders_by_priority status=ok time=9.2527s success=True
+[eval] sf=0.1 rep=3/3 backend=direct task=T05_customer_segment_acctbal status=ok time=11.8529s success=True
+[eval] sf=0.1 rep=3/3 backend=direct task=T06_region_revenue_join status=ok time=58.5442s success=False
+[eval] sf=0.1 rep=3/3 backend=direct task=T07_top_suppliers_by_supplycost status=ok time=14.364s success=True
+[eval] sf=0.1 rep=3/3 backend=direct task=T08_nations_filter_subsumption status=ok time=8.9481s success=True
+[eval] sf=0.1 rep=3/3 backend=direct task=T09_part_brand_counts status=ok time=3.0871s success=False
+[eval] sf=0.1 rep=3/3 backend=direct task=T10_whatif_nation_delete status=ok time=8.1272s success=False
+[eval] sf=0.1 rep=3/3 backend=direct task=T11_orders_minmax_dates status=ok time=6.134s success=True
+[eval] sf=0.1 rep=3/3 backend=direct task=T12_typo_recovery_linestatus status=ok time=5.0428s success=True
+[eval] sf=0.1 rep=3/3 backend=agentq task=T01_late_deliveries_by_nation status=ok time=11.0359s success=True
+[eval] sf=0.1 rep=3/3 backend=agentq task=T02_revenue_by_returnflag status=ok time=14.4861s success=True
+[eval] sf=0.1 rep=3/3 backend=agentq task=T03_shipmode_avg_discount status=ok time=17.6979s success=True
+[eval] sf=0.1 rep=3/3 backend=agentq task=T04_orders_by_priority status=ok time=10.9814s success=False
+[eval] sf=0.1 rep=3/3 backend=agentq task=T05_customer_segment_acctbal status=ok time=11.763s success=True
+[eval] sf=0.1 rep=3/3 backend=agentq task=T06_region_revenue_join status=ok time=24.1907s success=False
+[eval] sf=0.1 rep=3/3 backend=agentq task=T07_top_suppliers_by_supplycost status=ok time=14.7009s success=True
+[eval] sf=0.1 rep=3/3 backend=agentq task=T08_nations_filter_subsumption status=ok time=9.1713s success=True
+[eval] sf=0.1 rep=3/3 backend=agentq task=T09_part_brand_counts status=ok time=14.9677s success=False
+[eval] sf=0.1 rep=3/3 backend=agentq task=T10_whatif_nation_delete status=ok time=6.1876s success=True
+[eval] sf=0.1 rep=3/3 backend=agentq task=T11_orders_minmax_dates status=ok time=7.0468s success=True
+[eval] sf=0.1 rep=3/3 backend=agentq task=T12_typo_recovery_linestatus status=ok time=6.4816s success=True
+[run_eval] Completed 72 runs (sf=0.1, mode=llm) -> eval/results/eval_llm.csv
