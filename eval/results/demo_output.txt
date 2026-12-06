@@ -1,0 +1,17 @@
+uv run python scripts/demo_worked_example.py
+============================================================================================
+AgentQ Worked Example Demo: 'find unusual delivery delays'
+Database: data/tpch_sf0_1.sqlite
+============================================================================================
+Step     Route          Label                      ms  DB Qs   Rows Scanned  Notes
+--------------------------------------------------------------------------------------------
+1        schema         schema                   0.06      0              0  Answered from in-memory schema facts (0 DB queries)
+2        sample         approximate            161.02      1         30,308  Sampled at 5% & cached join fragment 9b6287cf8aad0877df
+3.1      partial-cache  cached-approximate       5.20      0         30,308  Reused cached join fragment 9b6287cf8aad0877df8f1fe3 (3
+3.2      partial-cache  cached-approximate       5.53      0         30,308  Reused cached join fragment 9b6287cf8aad0877df8f1fe3 (3
+3.3      partial-cache  cached-approximate       8.63      0         30,308  Reused cached join fragment 9b6287cf8aad0877df8f1fe3 (3
+4        sandbox        sandbox                 17.74      2         30,028  Executed in isolated sandbox (1 what-if statement(s), r
+5a       exact          exact                  732.50      1          1,150  Exact execution (cached under 1fae8e04284c705b8e860fc7)
+5b       cache          cached-exact             1.62      0          1,150  Full-query cache hit (1fae8e04284c705b8e860fc7)
+6        exact          exact                    1.26      1              0  Unknown column 'l_recieptdate'. Did you mean 'l_receipt
+============================================================================================
