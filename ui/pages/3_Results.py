@@ -13,12 +13,24 @@ st.title("Evaluation Results")
 
 headline_path = RESULTS_DIR / "headline_comparison.csv"
 if headline_path.exists():
-    st.subheader("Headline Multi-Scale Comparison (Completed on Both Backends vs All-Capped)")
-    df = pd.read_csv(headline_path)
-    st.dataframe(df, use_container_width=True)
+    st.subheader("Headline Multi-Scale Comparison (Completed on Both Backends)")
+    raw_df = pd.read_csv(headline_path)
+    display_df = pd.DataFrame(
+        {
+            "Scale": raw_df["sf"].apply(lambda v: f"SF {v}"),
+            "Tasks compared": raw_df["n_tasks_compared"].apply(lambda v: f"{int(v):,}"),
+            "Timed out": raw_df["n_tasks_timed_out"].apply(lambda v: f"{int(v):,}"),
+            "Direct mean (s)": raw_df["direct_time_completed_s"].apply(lambda v: f"{v:,.2f}"),
+            "AgentQ mean (s)": raw_df["agentq_time_completed_s"].apply(lambda v: f"{v:,.2f}"),
+            "Speedup": raw_df["speedup_completed"].apply(lambda v: f"{v:,.2f}×"),
+            "Fewer est. rows": raw_df["rows_reduction_completed_pct"].apply(
+                lambda v: f"{v:,.1f}%"
+            ),
+        }
+    )
+    st.dataframe(display_df, use_container_width=True, hide_index=True)
     st.caption(
-        "Note: `direct_rows_completed`, `agentq_rows_completed`, and "
-        "`rows_reduction_completed_pct` report **estimated rows scanned** "
+        "Note: Fewer est. rows measures **estimated rows scanned** "
         "(computed from EXPLAIN QUERY PLAN and table row counts using the same estimator "
         "for both backends)."
     )

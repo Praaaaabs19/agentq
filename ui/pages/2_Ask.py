@@ -17,7 +17,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from agent.backends import AgentQBackend  # noqa: E402
 from agent.llm_agent import check_ollama_ready, run_llm_task  # noqa: E402
 from eval.run_eval import _rows_match  # noqa: E402
-from ui.common import check_api_health, get_agentq_url, label_badge, route_badge  # noqa: E402
+from ui.common import (  # noqa: E402
+    check_api_health,
+    format_dataframe_numbers,
+    get_agentq_url,
+    label_badge,
+    pretty_sql,
+    route_badge,
+)
 
 TASKS_PATH = Path("agent/tasks.yaml")
 GT_SF01_PATH = Path("eval/ground_truth/gt_sf0_1.json")
@@ -82,7 +89,6 @@ if st.button("Ask AgentQ", type="primary"):
         )
         st.stop()
 
-    # Clear cache before each run
     try:
         httpx.post(f"{base_url}/cache/invalidate", json={}, timeout=10.0).raise_for_status()
     except Exception as exc:
@@ -91,8 +97,10 @@ if st.button("Ask AgentQ", type="primary"):
 
     backend = AgentQBackend(base_url=base_url)
     steps_container = st.container()
+    db_time_ms_acc: list[float] = []
 
     def _on_step(ev: dict[str, Any]) -> None:
+        db_time_ms_acc.append(float(ev["elapsed_ms"]))
         with steps_container:
             with st.container(border=True):
                 st.markdown(
@@ -100,11 +108,12 @@ if st.button("Ask AgentQ", type="primary"):
                     f"{label_badge(ev['label'])} &nbsp; Status: `{ev['status']}`"
                 )
                 if ev.get("sql"):
-                    st.code(ev["sql"], language="sql")
+                    st.code(pretty_sql(ev["sql"]), language="sql")
                 c1, c2, c3 = st.columns(3)
-                c1.metric("Time (ms)", f"{ev['elapsed_ms']:.2f}")
+                c1.metric("Time (ms)", f"{ev['elapsed_ms']:,.2f}")
                 c2.metric("DB Queries", ev["db_queries"])
                 c3.metric("Estimated Rows Scanned", f"{ev['estimated_rows_scanned']:,}")
+                c3.caption("estimated from the query plan")
                 if ev.get("ci_95"):
                     with st.expander("95% CI", expanded=False):
                         st.json(ev["ci_95"])
@@ -127,11 +136,16 @@ if st.button("Ask AgentQ", type="primary"):
 
     st.divider()
     st.subheader("Final Answer")
-    m1, m2, m3, m4 = st.columns(4)
-    m1.metric("Total Time (s)", f"{res.elapsed_s:.2f}")
-    m2.metric("DB Queries", res.db_queries)
-    m3.metric("Turns", res.steps)
-    m4.metric("Tokens", f"{res.tokens_used:,}")
+    db_time_s = sum(db_time_ms_acc) / 1000.0
+    llm_time_s = max(0.0, res.elapsed_s - db_time_s)
+
+    m1, m2, m3, m4, m5 = st.columns(5)
+    m1.metric("DB Time (s)", f"{db_time_s:,.2f}")
+    m2.metric("LLM Time (s)", f"{llm_time_s:,.2f}")
+    m3.metric("DB Queries", f"{res.db_queries:,}")
+    m4.metric("Turns", f"{res.steps:,}")
+    m5.metric("Tokens", f"{res.tokens_used:,}")
+    st.caption(f"Total elapsed time: {res.elapsed_s:,.2f} s")
 
     if res.final_answer and isinstance(res.final_answer, dict) and "rows" in res.final_answer:
         cols = res.final_answer.get("columns")
@@ -140,11 +154,15 @@ if st.button("Ask AgentQ", type="primary"):
             if cols and len(res.final_answer["rows"]) > 0
             else pd.DataFrame(res.final_answer["rows"])
         )
-        st.dataframe(df_ans, use_container_width=True)
+        st.dataframe(format_dataframe_numbers(df_ans), use_container_width=True, hide_index=True)
         if res.final_answer.get("summary"):
             st.write(res.final_answer["summary"])
     elif res.final_rows:
-        st.dataframe(pd.DataFrame(res.final_rows), use_container_width=True)
+        st.dataframe(
+            format_dataframe_numbers(pd.DataFrame(res.final_rows)),
+            use_container_width=True,
+            hide_index=True,
+        )
     elif res.final_answer:
         st.json(res.final_answer)
 
@@ -156,4 +174,8 @@ if st.button("Ask AgentQ", type="primary"):
         else:
             st.error("Answer does not match SF 0.1 ground truth.")
             with st.expander("Expected ground-truth rows"):
-                st.dataframe(pd.DataFrame(gt_rows), use_container_width=True)
+                st.dataframe(
+                    format_dataframe_numbers(pd.DataFrame(gt_rows)),
+                    use_container_width=True,
+                    hide_index=True,
+                )

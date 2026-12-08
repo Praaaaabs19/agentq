@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 import os
+import re
 from typing import Any
 
 import httpx
+import pandas as pd
+import sqlglot
 import streamlit as st
+
+_HASH_SUFFIX_RE = re.compile(r"\s*\((?:cached under\s+)?[0-9a-f]{12,}\)", re.IGNORECASE)
 
 
 def get_agentq_url() -> str:
@@ -56,3 +61,44 @@ def route_badge(route: str) -> str:
 
 def label_badge(label: str) -> str:
     return f":gray-badge[{label}]"
+
+
+def clean_planner_note(note: str | None) -> str:
+    """Remove internal hex query/fragment hashes from planner notes."""
+    if not note:
+        return ""
+    return _HASH_SUFFIX_RE.sub("", note).strip()
+
+
+def format_number(val: Any) -> Any:
+    """Format int/float with thousands separators and 2 decimal places."""
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, int):
+        return f"{val:,}"
+    if isinstance(val, float):
+        return f"{val:,.2f}"
+    return val
+
+
+def format_dataframe_numbers(df: pd.DataFrame) -> pd.DataFrame:
+    """Return a display copy of df with numeric values formatted."""
+    out = df.copy()
+    for col in out.columns:
+        if pd.api.types.is_numeric_dtype(out[col]):
+            out[col] = out[col].apply(
+                lambda v: "" if pd.isna(v) else format_number(v)
+            )
+    return out
+
+
+def pretty_sql(sql: str) -> str:
+    """Pretty-print SQL with sqlglot so it wraps cleanly across lines."""
+    stripped = sql.strip()
+    if not stripped or stripped.startswith("--"):
+        return stripped
+    try:
+        parts = sqlglot.transpile(stripped, read="sqlite", write="sqlite", pretty=True)
+        return parts[0] if parts else stripped
+    except Exception:
+        return stripped

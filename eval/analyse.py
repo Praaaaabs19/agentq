@@ -183,6 +183,7 @@ def analyse_results(results_dir: Path) -> None:
                 va="bottom",
                 fontsize=9,
             )
+        ax.set_ylim(0, float(headline_df["speedup_completed"].max()) * 1.18)
         ax.set_title("AgentQ Speedup over Direct (Completed Tasks on Both Backends)")
         ax.set_ylabel("Speedup (Direct Mean Time / AgentQ Mean Time)")
         fig.text(
