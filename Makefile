@@ -1,4 +1,4 @@
-.PHONY: install data data-small data-sf1 serve test lint demo eval eval-sf01 eval-sf1 eval-sf5 duckdb-sf01 duckdb-sf1 duckdb-sf5 gt-sf01 gt-sf1 gt-sf5
+.PHONY: install data data-small data-sf1 serve ui test lint demo eval eval-sf01 eval-sf1 eval-sf5 duckdb-sf01 duckdb-sf1 duckdb-sf5 gt-sf01 gt-sf1 gt-sf5
 
 UV ?= uv
 SF ?= 5
@@ -20,6 +20,9 @@ data-small:
 
 serve:
 	$(UV) run uvicorn agentq.api.app:app --host $${AGENTQ_HOST:-127.0.0.1} --port $${AGENTQ_PORT:-8000}
+
+ui:
+	$(UV) run streamlit run ui/app.py
 
 test:
 	$(UV) run pytest -q

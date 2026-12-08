@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, cast
 
@@ -52,6 +53,37 @@ class AgentRunResult:
     hints_received: int = 0
     hints_acted_on: int = 0
     probe_logs: list[dict[str, Any]] = field(default_factory=list)
+    step_logs: list[dict[str, Any]] = field(default_factory=list)
+
+
+def _emit_step(
+    on_step: Callable[[dict[str, Any]], None] | None,
+    step_logs: list[dict[str, Any]],
+    *,
+    step: int,
+    sql: str,
+    out: dict[str, Any],
+    tokens_used: int,
+    is_schema: bool = False,
+) -> None:
+    cost = out.get("cost") or {}
+    approx = out.get("approximation") or {}
+    event: dict[str, Any] = {
+        "step": step,
+        "sql": sql,
+        "route": "schema" if is_schema else str(out.get("route", "unknown")),
+        "label": "schema" if is_schema else str(out.get("label", "unknown")),
+        "status": "ok" if is_schema else str(out.get("status", "unknown")),
+        "elapsed_ms": float(cost.get("elapsed_ms", 0.0)),
+        "db_queries": int(cost.get("db_queries", 0)),
+        "estimated_rows_scanned": int(cost.get("actual_rows_scanned", 0)),
+        "ci_95": approx.get("ci_95") or {},
+        "hints": out.get("hints") or [],
+        "tokens_used": tokens_used,
+    }
+    step_logs.append(event)
+    if on_step is not None:
+        on_step(event)
 
 
 def check_ollama_ready(
@@ -147,6 +179,7 @@ def _run_anthropic_loop(
     model_name: str,
     max_steps: int,
     client: Any,
+    on_step: Callable[[dict[str, Any]], None] | None = None,
 ) -> AgentRunResult:
     llm = client or anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY"))
     tools = cast(list[ToolParam], _build_tools(backend))
@@ -157,6 +190,8 @@ def _run_anthropic_loop(
     tokens_used = 0
     routes: list[str] = []
     probe_logs: list[dict[str, Any]] = []
+    step_logs: list[dict[str, Any]] = []
+    step_logs: list[dict[str, Any]] = []
     hints_received = 0
     hints_acted_on = 0
     pending_suggestions: list[str] = []
@@ -212,6 +247,7 @@ def _run_anthropic_loop(
                 hints_received=hints_received,
                 hints_acted_on=hints_acted_on,
                 probe_logs=probe_logs,
+                step_logs=step_logs,
             )
 
         tool_results: list[dict[str, Any]] = []
@@ -228,6 +264,15 @@ def _run_anthropic_loop(
                         "db_queries": 0,
                         "rows_scanned": 0,
                     }
+                )
+                _emit_step(
+                    on_step,
+                    step_logs,
+                    step=step,
+                    sql=f"-- get_schema({tu.input.get('table') or 'all'})",
+                    out=out,
+                    tokens_used=tokens_used,
+                    is_schema=True,
                 )
             else:
                 cur_sql = str(tu.input.get("sql", ""))
@@ -271,6 +316,14 @@ def _run_anthropic_loop(
                     ]
                 if out.get("status") == "ok":
                     last_rows = out.get("result", {}).get("rows", [])
+                _emit_step(
+                    on_step,
+                    step_logs,
+                    step=step,
+                    sql=cur_sql,
+                    out=out,
+                    tokens_used=tokens_used,
+                )
 
             tool_results.append(
                 {
@@ -299,6 +352,7 @@ def _run_anthropic_loop(
         hints_received=hints_received,
         hints_acted_on=hints_acted_on,
         probe_logs=probe_logs,
+        step_logs=step_logs,
     )
 
 
@@ -312,6 +366,7 @@ def _run_ollama_loop(
     max_steps: int,
     seed: int,
     http_client: Any,
+    on_step: Callable[[dict[str, Any]], None] | None = None,
 ) -> AgentRunResult:
     """Run agent loop against Ollama OpenAI-compatible /chat/completions with JSON fallback."""
     openai_tools = [
@@ -335,6 +390,7 @@ def _run_ollama_loop(
     tokens_used = 0
     routes: list[str] = []
     probe_logs: list[dict[str, Any]] = []
+    step_logs: list[dict[str, Any]] = []
     hints_received = 0
     hints_acted_on = 0
     pending_suggestions: list[str] = []
@@ -389,6 +445,15 @@ def _run_ollama_loop(
                             "rows_scanned": 0,
                         }
                     )
+                    _emit_step(
+                        on_step,
+                        step_logs,
+                        step=step,
+                        sql=f"-- get_schema({args.get('table') or 'all'})",
+                        out=out,
+                        tokens_used=tokens_used,
+                        is_schema=True,
+                    )
                 else:
                     cur_sql = str(args.get("sql", ""))
                     if pending_suggestions and cur_sql != last_sql:
@@ -430,6 +495,14 @@ def _run_ollama_loop(
                         ]
                     if out.get("status") == "ok":
                         last_rows = out.get("result", {}).get("rows", [])
+                    _emit_step(
+                        on_step,
+                        step_logs,
+                        step=step,
+                        sql=cur_sql,
+                        out=out,
+                        tokens_used=tokens_used,
+                    )
 
                 messages.append(
                     {
@@ -499,6 +572,14 @@ def _run_ollama_loop(
                 ]
             if out.get("status") == "ok":
                 last_rows = out.get("result", {}).get("rows", [])
+            _emit_step(
+                on_step,
+                step_logs,
+                step=step,
+                sql=cur_sql,
+                out=out,
+                tokens_used=tokens_used,
+            )
             messages.append({"role": "user", "content": json.dumps(out)[:8000]})
             continue
         if action == "get_schema" and backend.supports_schema_tool:
@@ -513,6 +594,15 @@ def _run_ollama_loop(
                     "db_queries": 0,
                     "rows_scanned": 0,
                 }
+            )
+            _emit_step(
+                on_step,
+                step_logs,
+                step=step,
+                sql=f"-- get_schema({args_obj.get('table') or 'all'})",
+                out=out,
+                tokens_used=tokens_used,
+                is_schema=True,
             )
             messages.append({"role": "user", "content": json.dumps(out)[:8000]})
             continue
@@ -537,6 +627,7 @@ def _run_ollama_loop(
             hints_received=hints_received,
             hints_acted_on=hints_acted_on,
             probe_logs=probe_logs,
+            step_logs=step_logs,
         )
 
     return AgentRunResult(
@@ -555,6 +646,7 @@ def _run_ollama_loop(
         hints_received=hints_received,
         hints_acted_on=hints_acted_on,
         probe_logs=probe_logs,
+        step_logs=step_logs,
     )
 
 
@@ -568,6 +660,7 @@ def run_llm_task(
     max_steps: int = 15,
     seed: int = 42,
     client: Any = None,
+    on_step: Callable[[dict[str, Any]], None] | None = None,
 ) -> AgentRunResult:
     """Run an LLM agent loop over `question` using `backend` (Ollama default or Anthropic)."""
     prov = (provider or os.environ.get("LLM_PROVIDER", "ollama")).lower()
@@ -580,6 +673,7 @@ def run_llm_task(
             model_name=model_name,
             max_steps=max_steps,
             client=client,
+            on_step=on_step,
         )
     if prov == "ollama":
         base_url = os.environ.get("OLLAMA_BASE_URL", "http://localhost:11434/v1")
@@ -595,5 +689,6 @@ def run_llm_task(
             max_steps=max_steps,
             seed=seed,
             http_client=client,
+            on_step=on_step,
         )
     raise ValueError(f"Unsupported LLM_PROVIDER: {prov}")

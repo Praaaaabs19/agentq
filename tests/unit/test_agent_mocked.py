@@ -203,3 +203,39 @@ def test_mocked_ollama_tool_call_and_json_fallback(test_client: TestClient) -> N
     )
     assert res_fb.final_rows == [[5]]
     assert res_fb.steps == 3
+
+
+def test_on_step_callback_called_with_expected_fields(test_client: TestClient) -> None:
+    aq = AgentQBackend(client=test_client)
+    events: list[dict] = []
+
+    res = run_llm_task(
+        task_id="mock-step-cb",
+        question="How many regions?",
+        backend=aq,
+        provider="ollama",
+        client=_FakeOllamaHTTPClient(use_fallback=False),
+        on_step=events.append,
+    )
+    assert res.final_rows == [[5]]
+    assert len(events) == 1
+    assert len(res.step_logs) == 1
+    ev = events[0]
+    expected_keys = {
+        "step",
+        "sql",
+        "route",
+        "label",
+        "status",
+        "elapsed_ms",
+        "db_queries",
+        "estimated_rows_scanned",
+        "ci_95",
+        "hints",
+        "tokens_used",
+    }
+    assert expected_keys.issubset(ev.keys())
+    assert ev["step"] == 1
+    assert ev["sql"] == "SELECT COUNT(*) FROM region"
+    assert ev["status"] == "ok"
+    assert ev["tokens_used"] == 110
