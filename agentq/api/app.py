@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from typing import Any
@@ -112,7 +112,7 @@ def build_state(settings: Settings | None = None) -> AppState:
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     state = build_state()
     app.state.agentq = state
     try:
@@ -125,7 +125,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     """Create FastAPI app; optional settings override for tests."""
     if settings is not None:
         @asynccontextmanager
-        async def _test_lifespan(app_instance: FastAPI) -> AsyncIterator[None]:
+        async def _test_lifespan(app_instance: FastAPI) -> AsyncGenerator[None, None]:
             state = build_state(settings)
             app_instance.state.agentq = state
             try:
