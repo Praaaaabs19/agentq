@@ -19,3 +19,5 @@ eval/results/*.png
 dist/
 build/
 .DS_Store
+*.log
+eval/backups/
